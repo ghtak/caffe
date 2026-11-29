@@ -32,3 +32,5 @@ var/
 output/
 
 .agent/.state/todo.md
+
+.DS_Store
