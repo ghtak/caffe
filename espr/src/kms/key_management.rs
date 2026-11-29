@@ -1,0 +1,203 @@
+use ring::aead;
+use ring::rand::{SecureRandom, SystemRandom};
+use zeroize::Zeroizing;
+
+use super::{Config, EncryptedPayload, Keyring, PlainDek, WrappedDek};
+
+/// Generates and wraps data-encryption keys with AES-256-GCM.
+pub struct KeyManagementService {
+    keyring: Keyring,
+}
+
+impl KeyManagementService {
+    pub fn new(config: &Config) -> crate::Result<Self> {
+        let keyring = Keyring::new(&config.keys, &config.primary_version)?;
+        Ok(Self { keyring })
+    }
+
+    pub fn generate(&self) -> crate::Result<(PlainDek, WrappedDek)> {
+        let mut dek = Zeroizing::new(vec![0; 32]);
+        SystemRandom::new()
+            .fill(&mut dek)
+            .map_err(|_| crate::Error::Internal(anyhow::anyhow!("random generation failed")))?;
+        let wrapped = self.wrap(&dek)?;
+        Ok((PlainDek(dek), wrapped))
+    }
+
+    pub fn decrypt_dek(&self, wrapped: &WrappedDek) -> crate::Result<PlainDek> {
+        let wrapped = wrapped.as_payload();
+        let key = self.keyring.get(&wrapped.key_version)?;
+        let key = aead::UnboundKey::new(&aead::AES_256_GCM, key)
+            .map_err(|_| crate::Error::InvalidParameter("invalid KEK".into()))?;
+        let nonce: [u8; 12] = wrapped
+            .nonce
+            .as_slice()
+            .try_into()
+            .map_err(|_| crate::Error::InvalidParameter("invalid nonce length".into()))?;
+        let mut plaintext = Zeroizing::new(wrapped.ciphertext.clone());
+        let plaintext_len = aead::LessSafeKey::new(key)
+            .open_in_place(
+                aead::Nonce::assume_unique_for_key(nonce),
+                aead::Aad::from(wrapped.key_version.as_bytes()),
+                &mut plaintext,
+            )
+            .map_err(|_| {
+                crate::Error::InvalidParameter("wrapped DEK authentication failed".into())
+            })?
+            .len();
+        plaintext.truncate(plaintext_len);
+        if plaintext.len() != 32 {
+            return Err(crate::Error::InvalidParameter(
+                "DEK must be 32 bytes".into(),
+            ));
+        }
+        Ok(PlainDek(plaintext))
+    }
+
+    pub fn rewrap(&self, wrapped: &WrappedDek) -> crate::Result<WrappedDek> {
+        let dek = self.decrypt_dek(wrapped)?;
+        if wrapped.as_payload().key_version == self.keyring.primary()?.0 {
+            return Ok(wrapped.clone());
+        }
+        self.wrap(dek.as_bytes())
+    }
+
+    fn wrap(&self, dek: &[u8]) -> crate::Result<WrappedDek> {
+        let (version, key) = self.keyring.primary()?;
+        let key = aead::UnboundKey::new(&aead::AES_256_GCM, key)
+            .map_err(|_| crate::Error::InvalidParameter("invalid KEK".into()))?;
+        let mut nonce = [0; 12];
+        SystemRandom::new()
+            .fill(&mut nonce)
+            .map_err(|_| crate::Error::Internal(anyhow::anyhow!("random generation failed")))?;
+        let mut ciphertext = Zeroizing::new(dek.to_vec());
+        aead::LessSafeKey::new(key)
+            .seal_in_place_append_tag(
+                aead::Nonce::assume_unique_for_key(nonce),
+                aead::Aad::from(version.as_bytes()),
+                &mut *ciphertext,
+            )
+            .map_err(|_| crate::Error::Internal(anyhow::anyhow!("DEK encryption failed")))?;
+        EncryptedPayload::new(version, nonce.to_vec(), ciphertext.to_vec())?.try_into()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    mod contract {
+        use base64::Engine;
+        use base64::engine::general_purpose::STANDARD;
+
+        use super::super::super::{Config, EncryptedPayload, KeyManagementService, WrappedDek};
+
+        #[test]
+        fn constructs_service_from_deserialized_config() {
+            let key = STANDARD.encode([1; 32]);
+            let config: Config = serde_json::from_value(serde_json::json!({
+                "keys": format!("v1:{key}"),
+                "primary_version": "v1"
+            }))
+            .unwrap();
+            let service = KeyManagementService::new(&config).unwrap();
+
+            // Configuration selects the KEK used to wrap a newly generated DEK.
+            assert_eq!(service.generate().unwrap().1.as_payload().key_version, "v1");
+        }
+
+        #[test]
+        fn rejects_config_with_unknown_primary_version() {
+            let key = STANDARD.encode([1; 32]);
+            let config = Config::new(format!("v1:{key}"), "v2");
+
+            // A missing primary key prevents service construction.
+            assert!(KeyManagementService::new(&config).is_err());
+        }
+
+        #[test]
+        fn generate_and_decrypt_round_trip_through_serialized_wrapped_dek() {
+            let key = STANDARD.encode([1; 32]);
+            let service =
+                KeyManagementService::new(&Config::new(format!("v1:{key}"), "v1")).unwrap();
+            let (dek, wrapped) = service.generate().unwrap();
+            let parsed: WrappedDek = wrapped.to_string().parse().unwrap();
+
+            // A stored wrapped DEK recovers the generated key.
+            assert_eq!(dek.as_bytes().len(), 32);
+            assert_eq!(
+                service.decrypt_dek(&parsed).unwrap().as_bytes(),
+                dek.as_bytes()
+            );
+        }
+
+        #[test]
+        fn rewrap_uses_primary_key_without_changing_dek() {
+            let old = STANDARD.encode([1; 32]);
+            let new = STANDARD.encode([2; 32]);
+            let original =
+                KeyManagementService::new(&Config::new(format!("v1:{old}"), "v1")).unwrap();
+            let (dek, wrapped) = original.generate().unwrap();
+            let rotated =
+                KeyManagementService::new(&Config::new(format!("v1:{old},v2:{new}"), "v2"))
+                    .unwrap();
+            let rewrapped = rotated.rewrap(&wrapped).unwrap();
+
+            // Rotation changes the wrapping version and preserves the DEK.
+            assert_eq!(rewrapped.as_payload().key_version, "v2");
+            assert_eq!(
+                rotated.decrypt_dek(&rewrapped).unwrap().as_bytes(),
+                dek.as_bytes()
+            );
+        }
+
+        #[test]
+        fn decrypt_rejects_tampered_ciphertext() {
+            let key = STANDARD.encode([1; 32]);
+            let service =
+                KeyManagementService::new(&Config::new(format!("v1:{key}"), "v1")).unwrap();
+            let (_, wrapped) = service.generate().unwrap();
+            let mut payload = wrapped.into_payload();
+            payload.ciphertext[0] ^= 1;
+            let wrapped = WrappedDek::try_from(payload).unwrap();
+
+            // Modified ciphertext cannot be authenticated.
+            assert!(service.decrypt_dek(&wrapped).is_err());
+            assert!(service.rewrap(&wrapped).is_err());
+        }
+
+        #[test]
+        fn rewrap_preserves_authenticated_payload_already_using_primary() {
+            let key = STANDARD.encode([1; 32]);
+            let service =
+                KeyManagementService::new(&Config::new(format!("v1:{key}"), "v1")).unwrap();
+            let (_, wrapped) = service.generate().unwrap();
+            let rewrapped = service.rewrap(&wrapped).unwrap();
+
+            // Rewrapping keeps the existing serialized value when no rotation
+            // is needed.
+            assert_eq!(rewrapped.to_string(), wrapped.to_string());
+        }
+
+        #[test]
+        fn decrypt_rejects_authenticated_dek_with_wrong_length() {
+            let key = STANDARD.encode([1; 32]);
+            let service =
+                KeyManagementService::new(&Config::new(format!("v1:{key}"), "v1")).unwrap();
+            let key = ring::aead::UnboundKey::new(&ring::aead::AES_256_GCM, &[1; 32]).unwrap();
+            let mut ciphertext = vec![7; 16];
+            ring::aead::LessSafeKey::new(key)
+                .seal_in_place_append_tag(
+                    ring::aead::Nonce::assume_unique_for_key([0; 12]),
+                    ring::aead::Aad::from(b"v1"),
+                    &mut ciphertext,
+                )
+                .unwrap();
+            let wrapped = WrappedDek(EncryptedPayload::new("v1", vec![0; 12], ciphertext).unwrap());
+
+            // Authenticated plaintext must still have the required DEK length.
+            assert!(matches!(
+                service.decrypt_dek(&wrapped),
+                Err(crate::Error::InvalidParameter(_))
+            ));
+        }
+    }
+}
