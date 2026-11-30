@@ -35,7 +35,14 @@ impl Container {
             .await
             .map_err_internal("Failed to initialize cache", crate::here!())?;
 
-        let http_server = espr::http::Server::new(&config.http)
+        let tls = config
+            .tls
+            .as_ref()
+            .filter(|tls| !(tls.cert_chain.trim().is_empty() && tls.private_key.trim().is_empty()))
+            .map(|tls| tls.load())
+            .transpose()
+            .map_err_internal("Failed to load TLS configuration", crate::here!())?;
+        let http_server = espr::http::Server::new(&config.http, tls)
             .await
             .map_err_internal("Failed to initialize http", crate::here!())?;
 

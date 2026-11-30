@@ -39,10 +39,7 @@ pub(crate) async fn run(options: option::CliOptions) -> Result<()> {
         return migration::run(&config, &directories, code_migrations()).await;
     }
     match (tls_names, ed25519_requested) {
-        (Some(names), _) => {
-            let config = Config::load(&common.config, common.env_file.as_deref())?;
-            generate_tls(&config, &names)
-        }
+        (Some(names), _) => generate_tls(&names),
         (None, true) => {
             let config = Config::load(&common.config, common.env_file.as_deref())?;
             generate_ed25519(&config)
@@ -102,19 +99,13 @@ fn code_migrations() -> Vec<Box<dyn migration::Migration>> {
     vec![Box::new(migration::sample_0002::InsertSamples)]
 }
 
-fn generate_tls(config: &Config, names: &[String]) -> Result<()> {
-    let tls = config.http.tls.as_ref().ok_or_else(|| {
-        Error::new(
-            conbira::Code::InvalidConfiguration,
-            "HTTP TLS configuration is required",
-        )
-        .at(conbira::here!())
-    })?;
+fn generate_tls(names: &[String]) -> Result<()> {
     let names: Vec<&str> = names.iter().map(String::as_str).collect();
     let generated = espr::tls::Config::generate_self_signed(&names)
         .map_err_internal("Failed to generate TLS certificate", conbira::here!())?;
-    tls.save(&generated)
-        .map_err_internal("Failed to generate TLS certificate", conbira::here!())?;
+    let tls = espr::tls::Base64Config::from_config(&generated);
+    println!("CONBIRA_TLS__CERT_CHAIN={}", tls.cert_chain);
+    println!("CONBIRA_TLS__PRIVATE_KEY={}", *tls.private_key);
     Ok(())
 }
 

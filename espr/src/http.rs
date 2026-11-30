@@ -1,5 +1,6 @@
 use std::net::SocketAddr;
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::Context;
@@ -35,7 +36,6 @@ pub fn make_request_span<B>(request: &axum::http::Request<B>) -> tracing::Span {
 #[derive(Debug, Clone, Deserialize)]
 pub struct Config {
     pub bind_addr: SocketAddr,
-    pub tls: Option<tls::FileConfig>,
     pub static_files: Option<StaticFiles>,
 }
 
@@ -86,22 +86,73 @@ impl Validate for StaticFiles {
 pub struct Server {
     config: Config,
     tls_config: Option<RustlsConfig>,
+    cert_resolver: Option<Arc<CertResolver>>,
+}
+
+#[derive(Debug)]
+struct CertResolver(arc_swap::ArcSwap<rustls::sign::CertifiedKey>);
+
+impl rustls::server::ResolvesServerCert for CertResolver {
+    fn resolve(
+        &self,
+        _: rustls::server::ClientHello<'_>,
+    ) -> Option<Arc<rustls::sign::CertifiedKey>> {
+        Some(self.0.load_full())
+    }
+}
+
+impl CertResolver {
+    fn new(config: &tls::Config) -> crate::Result<Self> {
+        Ok(Self(arc_swap::ArcSwap::from_pointee(Self::certified_key(
+            config,
+        )?)))
+    }
+
+    fn reload(&self, config: &tls::Config) -> crate::Result<()> {
+        self.0.store(Arc::new(Self::certified_key(config)?));
+        Ok(())
+    }
+
+    fn certified_key(config: &tls::Config) -> crate::Result<rustls::sign::CertifiedKey> {
+        use rustls::pki_types::pem::PemObject;
+        use rustls::pki_types::{CertificateDer, PrivateKeyDer};
+
+        let certs = CertificateDer::pem_slice_iter(&config.cert_chain)
+            .collect::<Result<Vec<_>, _>>()
+            .context("failed to parse TLS certificates")?;
+        let key = PrivateKeyDer::from_pem_slice(&config.private_key)
+            .context("failed to parse TLS private key")?;
+        rustls::sign::CertifiedKey::from_der(certs, key, &rustls::crypto::ring::default_provider())
+            .context("invalid TLS certificate or private key")
+            .map_err(Into::into)
+    }
 }
 
 impl Server {
-    pub async fn new(config: &Config) -> crate::Result<Self> {
-        let tls_config = match &config.tls {
-            Some(tls) => Some(
-                RustlsConfig::from_pem_file(&tls.cert_path, &tls.key_path)
-                    .await
-                    .context("failed to load TLS certificate and key")?,
-            ),
-            None => None,
+    pub async fn new(config: &Config, tls: Option<tls::Config>) -> crate::Result<Self> {
+        let (tls_config, cert_resolver) = match tls {
+            Some(tls) => {
+                let resolver = Arc::new(CertResolver::new(&tls)?);
+                let mut server_config = rustls::ServerConfig::builder_with_provider(Arc::new(
+                    rustls::crypto::ring::default_provider(),
+                ))
+                .with_safe_default_protocol_versions()
+                .context("failed to configure TLS protocol versions")?
+                .with_no_client_auth()
+                .with_cert_resolver(resolver.clone());
+                server_config.alpn_protocols = vec![b"h2".to_vec(), b"http/1.1".to_vec()];
+                (
+                    Some(RustlsConfig::from_config(Arc::new(server_config))),
+                    Some(resolver),
+                )
+            }
+            None => (None, None),
         };
 
         Ok(Self {
             config: config.clone(),
             tls_config,
+            cert_resolver,
         })
     }
 
@@ -145,19 +196,12 @@ impl Server {
         Ok(())
     }
 
-    pub async fn reload_tls(&self) -> crate::Result<()> {
-        let Some(tls_config) = &self.tls_config else {
+    pub async fn reload_tls(&self, config: tls::Config) -> crate::Result<()> {
+        let Some(resolver) = &self.cert_resolver else {
             return Err(crate::Error::InvalidState("TLS is not enabled".into()));
         };
 
-        let Some(cfg) = &self.config.tls else {
-            unreachable!("TLS config must exist if TLS is enabled");
-        };
-
-        tls_config
-            .reload_from_pem_file(&cfg.cert_path, &cfg.key_path)
-            .await
-            .context("failed to reload TLS certificate and key")?;
+        resolver.reload(&config)?;
 
         tracing::info!("TLS certificate and key reloaded");
         Ok(())
@@ -210,6 +254,92 @@ mod tests {
         use tracing_subscriber::layer::SubscriberExt as _;
 
         use super::super::make_request_span;
+
+        fn handshake(
+            server: &super::super::Server,
+            certificate: rustls::pki_types::CertificateDer<'static>,
+        ) {
+            let mut roots = rustls::RootCertStore::empty();
+            roots.add(certificate.clone()).unwrap();
+            let mut client_config = rustls::ClientConfig::builder_with_provider(Arc::new(
+                rustls::crypto::ring::default_provider(),
+            ))
+            .with_safe_default_protocol_versions()
+            .unwrap()
+            .with_root_certificates(roots)
+            .with_no_client_auth();
+            client_config.alpn_protocols = vec![b"h2".to_vec()];
+            let mut client = rustls::ClientConnection::new(
+                Arc::new(client_config),
+                "localhost".try_into().unwrap(),
+            )
+            .unwrap();
+            let mut peer =
+                rustls::ServerConnection::new(server.tls_config.as_ref().unwrap().get_inner())
+                    .unwrap();
+            while client.is_handshaking() || peer.is_handshaking() {
+                let mut wire = Vec::new();
+                client.write_tls(&mut wire).unwrap();
+                peer.read_tls(&mut wire.as_slice()).unwrap();
+                peer.process_new_packets().unwrap();
+                wire.clear();
+                peer.write_tls(&mut wire).unwrap();
+                client.read_tls(&mut wire.as_slice()).unwrap();
+                client.process_new_packets().unwrap();
+            }
+            assert_eq!(client.peer_certificates().unwrap()[0], certificate);
+            assert_eq!(client.alpn_protocol(), Some(&b"h2"[..]));
+        }
+
+        #[tokio::test]
+        async fn tls_reload_replaces_certificate_and_preserves_it_on_error() {
+            let config = super::super::Config {
+                bind_addr: "127.0.0.1:0".parse().unwrap(),
+                static_files: None,
+            };
+            let initial = crate::tls::Config::generate_self_signed(&["localhost"]).unwrap();
+            let replacement = crate::tls::Config::generate_self_signed(&["localhost"]).unwrap();
+            let mismatched = crate::tls::Config::new(
+                initial.cert_chain.clone(),
+                replacement.private_key.to_vec(),
+            );
+            assert!(
+                super::super::Server::new(&config, Some(mismatched.clone()))
+                    .await
+                    .is_err()
+            );
+            let server = super::super::Server::new(&config, Some(initial))
+                .await
+                .unwrap();
+            let resolver = server.cert_resolver.as_ref().unwrap();
+            let original_cert = resolver.0.load().cert[0].clone();
+            handshake(&server, original_cert.clone());
+
+            server.reload_tls(replacement).await.unwrap();
+            // A valid reload replaces the certificate used for new connections.
+            let new_cert = resolver.0.load().cert[0].clone();
+            assert_ne!(new_cert, original_cert);
+            handshake(&server, new_cert.clone());
+            assert!(server.reload_tls(mismatched).await.is_err());
+            // A rejected reload leaves the previous certificate active.
+            assert_eq!(resolver.0.load().cert[0], new_cert);
+            handshake(&server, new_cert);
+        }
+
+        #[tokio::test]
+        async fn reload_without_tls_returns_invalid_state() {
+            let config = super::super::Config {
+                bind_addr: "127.0.0.1:0".parse().unwrap(),
+                static_files: None,
+            };
+            let server = super::super::Server::new(&config, None).await.unwrap();
+            let tls = crate::tls::Config::generate_self_signed(&["localhost"]).unwrap();
+            // Reload does not enable TLS on a plain HTTP server.
+            assert!(matches!(
+                server.reload_tls(tls).await,
+                Err(crate::Error::InvalidState(_))
+            ));
+        }
 
         #[test]
         fn request_span_records_trace_and_span_ids() {

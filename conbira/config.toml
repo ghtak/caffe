@@ -23,6 +23,11 @@ pool_wait_timeout_ms = 200
 [http]
 bind_addr = "127.0.0.1:18080"
 
+# Optional TLS: set CONBIRA_TLS__CERT_CHAIN and CONBIRA_TLS__PRIVATE_KEY to Base64-encoded PEM.
+# [tls]
+# cert_chain = ""
+# private_key = ""
+
 [argon2]
 memory_kib = 19456
 iterations = 2

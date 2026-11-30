@@ -11,7 +11,8 @@ pub(crate) struct CliOptions {
     pub command: Option<Command>,
 
     /// Generate a self-signed certificate for the given DNS names or IP
-    /// addresses.
+    /// addresses. Prints Base64 certificate and private key environment
+    /// variables.
     #[arg(long, num_args = 1.., conflicts_with = "generate_ed25519")]
     pub generate_tls: Option<Vec<String>>,
 
