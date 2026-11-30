@@ -46,6 +46,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0012_rbac.sql"),
     include_str!("../migrations/0014_file_asset.sql"),
     include_str!("../migrations/0022_dek.sql"),
+    include_str!("../migrations/0023_app_configs.sql"),
 ];
 
 /// 테스트 설정과 독립 DB 스키마의 수명을 소유한다.
