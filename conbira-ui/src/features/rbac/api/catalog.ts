@@ -1,10 +1,33 @@
-import { queryOptions } from '@tanstack/react-query'
+import { mutationOptions, queryOptions } from '@tanstack/react-query'
 import { apiClient } from '@/shared/api/client'
 import { catalogResponse, type Catalog } from '../types/catalog.types'
 
 export const rbacKeys = {
   all: ['rbac'] as const,
   catalog: (catalog: Catalog) => [...rbacKeys.all, catalog] as const,
+}
+
+export function createPermissionOptions(token: string) {
+  return mutationOptions({
+    mutationFn: async (value: { code: string; name: string; description: string }) => {
+      await apiClient.post('/api/rbac/permissions', {
+        headers: { Authorization: `Bearer ${token}` },
+        json: value,
+        retry: 0,
+      })
+    },
+  })
+}
+
+export function deletePermissionOptions(token: string) {
+  return mutationOptions({
+    mutationFn: async (id: number) => {
+      await apiClient.delete(`/api/rbac/permissions/${id}`, {
+        headers: { Authorization: `Bearer ${token}` },
+        retry: 0,
+      })
+    },
+  })
 }
 
 export function catalogOptions(catalog: Catalog, token: string) {

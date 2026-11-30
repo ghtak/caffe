@@ -52,7 +52,13 @@ function AdminCatalogRoute({ catalog }: { catalog: Catalog }) {
         목록을 조회할 권한이 없습니다.
       </p>
     )
-  return <AdminCatalogPage catalog={catalog} token={session.token} />
+  return (
+    <AdminCatalogPage
+      catalog={catalog}
+      token={session.token}
+      canCreatePermission={can(session.permissions, ['rbac.permission.manage'])}
+    />
+  )
 }
 
 function AdminUsersRoute() {
