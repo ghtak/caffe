@@ -54,12 +54,17 @@ mod tests {
 
         #[test]
         fn wrapped_dek_rejects_payload_with_incorrect_ciphertext_length() {
-            let payload = EncryptedPayload::new("v1", vec![0; 12], vec![0; 47]).unwrap();
+            let payload =
+                EncryptedPayload::new("test-kek-2026-01", vec![0; 12], vec![0; 47]).unwrap();
 
             // An encrypted payload of the wrong size cannot represent a wrapped
             // DEK.
             assert!(WrappedDek::try_from(payload).is_err());
-            assert!("enc:v1:bm9uY2U=:YQ==".parse::<WrappedDek>().is_err());
+            assert!(
+                "enc:test-kek-2026-01:bm9uY2U=:YQ=="
+                    .parse::<WrappedDek>()
+                    .is_err()
+            );
         }
     }
 }

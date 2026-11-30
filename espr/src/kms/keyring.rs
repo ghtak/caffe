@@ -4,22 +4,22 @@ use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use zeroize::Zeroizing;
 
-/// A collection of versioned key-encryption keys.
+/// A collection of key-encryption keys identified by ID.
 pub struct Keyring {
     keys: BTreeMap<String, Zeroizing<Vec<u8>>>,
-    primary_version: String,
+    primary_kek_id: String,
 }
 
 impl Keyring {
-    pub fn new(input: &str, primary_version: &str) -> crate::Result<Self> {
+    pub fn new(input: &str, primary_kek_id: &str) -> crate::Result<Self> {
         let mut keys = BTreeMap::new();
         for entry in input.split(',') {
-            let (version, encoded_key) = entry
+            let (id, encoded_key) = entry
                 .split_once(':')
                 .ok_or_else(|| crate::Error::InvalidParameter("invalid key entry".into()))?;
-            if version.is_empty() {
+            if id.is_empty() {
                 return Err(crate::Error::InvalidParameter(
-                    "key version must not be empty".into(),
+                    "key id must not be empty".into(),
                 ));
             }
             let mut key = Zeroizing::new(Vec::new());
@@ -31,32 +31,30 @@ impl Keyring {
                     "AES-256-GCM KEK must be 32 bytes".into(),
                 ));
             }
-            if keys.insert(version.to_owned(), key).is_some() {
-                return Err(crate::Error::InvalidParameter(
-                    "duplicate key version".into(),
-                ));
+            if keys.insert(id.to_owned(), key).is_some() {
+                return Err(crate::Error::InvalidParameter("duplicate key id".into()));
             }
         }
-        if !keys.contains_key(primary_version) {
+        if !keys.contains_key(primary_kek_id) {
             return Err(crate::Error::InvalidParameter(
-                "primary key version not found".into(),
+                "primary key id not found".into(),
             ));
         }
         Ok(Self {
             keys,
-            primary_version: primary_version.to_owned(),
+            primary_kek_id: primary_kek_id.to_owned(),
         })
     }
 
     pub fn primary(&self) -> crate::Result<(&str, &[u8])> {
-        Ok((&self.primary_version, self.get(&self.primary_version)?))
+        Ok((&self.primary_kek_id, self.get(&self.primary_kek_id)?))
     }
 
-    pub fn get(&self, version: &str) -> crate::Result<&[u8]> {
+    pub fn get(&self, id: &str) -> crate::Result<&[u8]> {
         self.keys
-            .get(version)
+            .get(id)
             .map(|key| key.as_slice())
-            .ok_or_else(|| crate::Error::NotFound("key version".into()))
+            .ok_or_else(|| crate::Error::NotFound("key id".into()))
     }
 }
 
@@ -69,24 +67,38 @@ mod tests {
         use super::super::Keyring;
 
         #[test]
-        fn primary_returns_explicit_version_and_decoded_key() {
+        fn primary_returns_explicit_id_and_decoded_key() {
             let old = STANDARD.encode([1; 32]);
             let new = STANDARD.encode([2; 32]);
-            let keyring = Keyring::new(&format!("v9:{old},v10:{new}"), "v10").unwrap();
+            let keyring = Keyring::new(
+                &format!("test-kek-2026-09:{old},test-kek-2026-10:{new}"),
+                "test-kek-2026-10",
+            )
+            .unwrap();
 
             // Explicit selection does not depend on string ordering.
-            assert_eq!(keyring.primary().unwrap(), ("v10", [2; 32].as_slice()));
+            assert_eq!(
+                keyring.primary().unwrap(),
+                ("test-kek-2026-10", [2; 32].as_slice())
+            );
         }
 
         #[test]
-        fn get_finds_a_key_by_its_string_version() {
+        fn get_finds_a_key_by_its_string_id() {
             let one = STANDARD.encode([1; 32]);
             let two = STANDARD.encode([2; 32]);
-            let keyring = Keyring::new(&format!("v1:{one},v2:{two}"), "v2").unwrap();
+            let keyring = Keyring::new(
+                &format!("test-kek-2026-01:{one},test-kek-2026-02:{two}"),
+                "test-kek-2026-02",
+            )
+            .unwrap();
 
-            // Lookup returns the decoded key only for a registered version.
-            assert_eq!(keyring.get("v1").unwrap(), [1; 32].as_slice());
-            assert!(matches!(keyring.get("v3"), Err(crate::Error::NotFound(_))));
+            // Lookup returns the decoded key only for a registered id.
+            assert_eq!(keyring.get("test-kek-2026-01").unwrap(), [1; 32].as_slice());
+            assert!(matches!(
+                keyring.get("test-kek-2026-03"),
+                Err(crate::Error::NotFound(_))
+            ));
         }
     }
     mod edge {
@@ -97,13 +109,25 @@ mod tests {
 
         #[test]
         fn rejects_invalid_or_duplicate_entries() {
-            for input in ["", "v1:", "v1:not-base64!", "v1:b25l,v1:dHdv", ":b25l"] {
+            for input in [
+                "",
+                "test-kek-2026-01:",
+                "test-kek-2026-01:not-base64!",
+                "test-kek-2026-01:b25l,test-kek-2026-01:dHdv",
+                ":b25l",
+            ] {
                 // Invalid configuration cannot create a keyring.
-                assert!(Keyring::new(input, "v1").is_err(), "{input}");
+                assert!(Keyring::new(input, "test-kek-2026-01").is_err(), "{input}");
             }
             let key = STANDARD.encode([1; 32]);
-            assert!(Keyring::new(&format!("v1:{key},v1:{key}"), "v1").is_err());
-            assert!(Keyring::new(&format!("v1:{key}"), "v2").is_err());
+            assert!(
+                Keyring::new(
+                    &format!("test-kek-2026-01:{key},test-kek-2026-01:{key}"),
+                    "test-kek-2026-01"
+                )
+                .is_err()
+            );
+            assert!(Keyring::new(&format!("test-kek-2026-01:{key}"), "test-kek-2026-02").is_err());
         }
         use ring::digest::{SHA256, digest};
 
