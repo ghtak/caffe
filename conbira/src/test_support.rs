@@ -95,14 +95,15 @@ impl TestContext {
         let config_path = dir.0.join("config.toml");
         let config_text = std::fs::read_to_string(Path::new(concat!(
             env!("CARGO_MANIFEST_DIR"),
-            "/config.toml"
+            "/config-cli.toml"
         )))?;
-        std::fs::write(
-            &config_path,
-            format!(
-                "{config_text}\n[kms]\nkeys = 'test-kek:AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE='\nprimary_kek_id = 'test-kek'\n"
-            ),
-        )?;
+        let config_text = config_text
+            .replace(
+                "keys = \"\"",
+                "keys = 'test-kek:AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE='",
+            )
+            .replace("primary_kek_id = \"\"", "primary_kek_id = 'test-kek'");
+        std::fs::write(&config_path, config_text)?;
         let mut app_config =
             crate::config::Config::load(&config_path, Some(&dir.0.join("missing.env")))?;
         app_config.cache.url =

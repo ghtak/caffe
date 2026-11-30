@@ -3,6 +3,7 @@ use std::path::PathBuf;
 use clap::{Parser, Subcommand};
 
 #[derive(Parser)]
+#[command(mut_arg("config", |arg| arg.default_value("config-cli.toml")))]
 pub(crate) struct CliOptions {
     #[command(flatten)]
     pub common: conbira::option::Options,
@@ -108,6 +109,15 @@ mod tests {
 
     mod contract {
         use super::*;
+
+        #[test]
+        fn cli_uses_its_own_configuration_by_default() {
+            let options = CliOptions::try_parse_from(["conbira-cli"]).unwrap();
+            assert_eq!(options.common.config, PathBuf::from("config-cli.toml"));
+            let options =
+                CliOptions::try_parse_from(["conbira-cli", "--config", "custom.toml"]).unwrap();
+            assert_eq!(options.common.config, PathBuf::from("custom.toml"));
+        }
 
         const LOCAL_USER_ARGS_WITHOUT_PASSWORD: [&str; 6] = [
             "conbira-cli",

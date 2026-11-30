@@ -17,14 +17,28 @@ pub struct Config {
     pub file_asset: crate::app::file_asset::config::Config,
 }
 
-impl Config {
-    /// Prefer stored component configurations, retaining local values when
-    /// absent.
-    pub async fn load_database(mut self) -> crate::Result<Self> {
-        let config = &mut self;
-        let kms = espr::kms::KeyManagementService::new(&config.kms)
+#[derive(serde::Deserialize, Debug, Clone)]
+pub struct BootstrapConfig {
+    pub trace: espr::tracing::Config,
+    pub database: espr::sqlxdb::Config,
+    pub kms: espr::kms::Config,
+}
+
+impl BootstrapConfig {
+    pub fn load(path: &Path, env_file: Option<&Path>) -> crate::Result<Self> {
+        load_env(env_file)?;
+        let config: Self = espr::config::load(path, Some("CONBIRA"))
+            .map_err_internal("Failed to load bootstrap configuration", crate::here!())?;
+        espr::kms::KeyManagementService::new(&config.kms)
             .map_err_internal("Failed to initialize KMS", crate::here!())?;
-        let db = espr::sqlxdb::Database::<sqlx::Postgres>::new(&config.database)
+        Ok(config)
+    }
+
+    /// Load required application components from the database.
+    pub async fn load_database(self) -> crate::Result<Config> {
+        let kms = espr::kms::KeyManagementService::new(&self.kms)
+            .map_err_internal("Failed to initialize KMS", crate::here!())?;
+        let db = espr::sqlxdb::Database::<sqlx::Postgres>::new(&self.database)
             .await
             .map_err_internal("Failed to initialize database", crate::here!())?;
         let deks = crate::key_management::DekService::new(kms);
@@ -33,41 +47,64 @@ impl Config {
             .conn()
             .await
             .map_err_internal("Failed to get database connection", crate::here!())?;
-        macro_rules! load_component {
-            ($field:ident) => {
-                if let Some(value) = service.get(&mut conn.handle(), stringify!($field)).await? {
-                    config.$field = espr::config::load_str(&value, config::FileFormat::Toml, None)
-                        .map_err_internal("Invalid stored configuration", crate::here!())?;
-                }
+        async fn read<T: serde::de::DeserializeOwned>(
+            service: &crate::app_config::ConfigService<'_>,
+            handle: &mut espr::sqlxdb::Handle<'_, sqlx::Postgres>,
+            key: &str,
+        ) -> crate::Result<Option<T>> {
+            match service.get(handle, key).await? {
+                Some(value) => espr::config::load_str(&value, config::FileFormat::Toml, None)
+                    .map(Some)
+                    .map_err_internal(
+                        format!("Invalid stored configuration: {key}"),
+                        crate::here!(),
+                    ),
+                None => Ok(None),
+            }
+        }
+        macro_rules! required {
+            ($key:literal) => {
+                read(&service, &mut conn.handle(), $key)
+                    .await?
+                    .ok_or_else(|| {
+                        crate::Error::new(
+                            crate::Code::InvalidConfiguration,
+                            format!("Missing stored configuration: {}", $key),
+                        )
+                        .at(crate::here!())
+                    })?
             };
         }
-        load_component!(cache);
-        load_component!(http);
-        load_component!(jwt);
-        load_component!(ed25519);
-        load_component!(argon2);
-        load_component!(auth);
-        load_component!(file_asset);
-        if let Some(value) = service.get(&mut conn.handle(), "tls").await? {
-            config.tls = Some(
-                espr::config::load_str(&value, config::FileFormat::Toml, None)
-                    .map_err_internal("Invalid stored TLS configuration", crate::here!())?,
-            );
-        }
-        Ok(self)
+        Ok(Config {
+            trace: self.trace,
+            database: self.database,
+            kms: self.kms,
+            cache: required!("cache"),
+            http: required!("http"),
+            tls: read(&service, &mut conn.handle(), "tls").await?,
+            jwt: required!("jwt"),
+            ed25519: required!("ed25519"),
+            argon2: required!("argon2"),
+            auth: required!("auth"),
+            file_asset: required!("file_asset"),
+        })
     }
+}
 
+fn load_env(env_file: Option<&Path>) -> crate::Result<()> {
+    let env_file = env_file.unwrap_or_else(|| Path::new(".env"));
+    match dotenvy::from_path(env_file) {
+        Ok(_) => Ok(()),
+        Err(dotenvy::Error::Io(error)) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(crate::Error::internal("Failed to load environment file")
+            .at(crate::here!())
+            .cause(error)),
+    }
+}
+
+impl Config {
     pub fn load(path: &Path, env_file: Option<&Path>) -> crate::Result<Self> {
-        let env_file = env_file.unwrap_or_else(|| Path::new(".env"));
-        match dotenvy::from_path(env_file) {
-            Ok(_) => Ok(()),
-            Err(dotenvy::Error::Io(error)) if error.kind() == std::io::ErrorKind::NotFound => {
-                Ok(())
-            }
-            Err(error) => Err(crate::Error::internal("Failed to load environment file")
-                .at(crate::here!())
-                .cause(error)),
-        }?;
+        load_env(env_file)?;
         let config: Self = espr::config::load(path, Some("CONBIRA"))
             .map_err_internal("Failed to load configuration", crate::here!())?;
         espr::kms::KeyManagementService::new(&config.kms)

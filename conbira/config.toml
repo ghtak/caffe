@@ -7,66 +7,13 @@ filter = "trace"
 directory = "var/log"
 filename_prefix = "conbira"
 
+[kms]
+# CONBIRA_KMS__KEYS
+keys = ""
+# CONBIRA_KMS__PRIMARY_KEK_ID
+primary_kek_id = ""
+
 [database]
 # Set CONBIRA_DATABASE__URL in .env or the environment.
 url = ""
 max_connections = 8
-
-[cache]
-# Set CONBIRA_CACHE__URL in .env or the environment.
-url = ""
-max_connections = 8
-connect_timeout_ms = 1000
-response_timeout_ms = 1000
-pool_wait_timeout_ms = 200
-
-[http]
-bind_addr = "127.0.0.1:18080"
-
-# Optional TLS: set CONBIRA_TLS__CERT_CHAIN and CONBIRA_TLS__PRIVATE_KEY to Base64-encoded PEM.
-# [tls]
-# cert_chain = ""
-# private_key = ""
-
-[argon2]
-memory_kib = 19456
-iterations = 2
-parallelism = 1
-output_len = 32
-
-[auth.refresh_token]
-ttl_seconds = 604800
-absolute_ttl_seconds = 2592000
-
-[auth.password_hash]
-max_concurrency = 4
-wait_timeout_seconds = 5
-
-[jwt]
-issuer = "conbira"
-audience = "conbira"
-access_token_ttl_seconds = 900
-
-[ed25519]
-# Set CONBIRA_ED25519__PRIVATE_KEY and CONBIRA_ED25519__PUBLIC_KEY to Base64-encoded PEM.
-private_key = ""
-public_key = ""
-
-# Required KMS: set CONBIRA_KMS__KEYS and CONBIRA_KMS__PRIMARY_KEK_ID.
-# [kms]
-# keys = ""
-# primary_kek_id = ""
-
-[file_asset]
-max_size_bytes = 52428800
-upload_url_ttl_secs = 600
-download_url_ttl_secs = 180
-
-[file_asset.s3]
-# Set CONBIRA_FILE_ASSET__S3__ACCESS_KEY_ID and CONBIRA_FILE_ASSET__S3__SECRET_ACCESS_KEY.
-access_key_id = ""
-secret_access_key = ""
-bucket = "conbirafiles"
-region = "us-east-1"
-key_prefix = "uploads"
-endpoint = "http://192.168.1.20:19000"
