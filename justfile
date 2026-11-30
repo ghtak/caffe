@@ -117,6 +117,14 @@ conbira-cli-dek-generate id *options:
 conbira-cli-config-apply *options:
     @cargo run -p conbira --bin conbira-cli -- config apply "$@"
 
+# 현재 config-cli.toml과 환경변수의 전체 앱 설정을 DB에 갱신 (TLS는 설정된 경우 포함)
+# 예: just conbira-cli-config-apply-all config-2026-11
+[group: 'conbira']
+[working-directory: 'conbira']
+[positional-arguments]
+conbira-cli-config-apply-all dek_id:
+    @cargo run -p conbira --bin conbira-cli -- config apply --all --dek-id "$1"
+
 # DB 설정 조회 (민감 설정은 --show-secret 필요)
 # 예: just conbira-cli-config-show http
 # 예: just conbira-cli-config-show tls --show-secret

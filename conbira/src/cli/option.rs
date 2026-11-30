@@ -88,8 +88,16 @@ pub(crate) enum DekCommand {
 pub(crate) enum ConfigCommand {
     /// Apply selected components from the configured TOML and environment.
     Apply {
-        #[arg(long, required = true, value_delimiter = ',')]
+        #[arg(
+            long,
+            required_unless_present = "all",
+            conflicts_with = "all",
+            value_delimiter = ','
+        )]
         key: Vec<String>,
+        /// Apply all required components and TLS when configured.
+        #[arg(long)]
+        all: bool,
         #[arg(long)]
         dek_id: Option<String>,
     },

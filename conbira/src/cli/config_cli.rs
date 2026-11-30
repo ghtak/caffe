@@ -1,9 +1,9 @@
 use conbira::app_config::{ConfigService, Protection};
+use conbira::config::component::Component;
 use conbira::error::ResultExt as _;
 use conbira::key_management::DekService;
 use conbira::{Code, Error, Result};
 use espr::sqlxdb::Database;
-use espr::validate::Validate as _;
 use sqlx::Postgres;
 use zeroize::Zeroizing;
 
@@ -61,7 +61,7 @@ pub async fn config(options: &conbira::option::Options, command: &ConfigCommand)
     let (db, deks) = connect(options).await?;
     let service = ConfigService::new(&deks);
     match command {
-        ConfigCommand::Apply { key, dek_id } => {
+        ConfigCommand::Apply { key, all, dek_id } => {
             let settings = config::Config::builder()
                 .add_source(config::File::from(options.config.as_path()).required(true))
                 .add_source(
@@ -71,19 +71,26 @@ pub async fn config(options: &conbira::option::Options, command: &ConfigCommand)
                 )
                 .build()
                 .map_err_invalid_request("Failed to load configuration", conbira::here!())?;
+            let selected = if *all {
+                Component::ALL.to_vec()
+            } else {
+                key.iter()
+                    .map(|key| key.parse())
+                    .collect::<Result<Vec<Component>>>()?
+            };
             let mut values = Vec::new();
-            for name in key {
-                if !matches!(
-                    name.as_str(),
-                    "cache" | "http" | "tls" | "jwt" | "ed25519" | "argon2" | "auth" | "file_asset"
-                ) {
-                    return Err(Error::new(
-                        Code::InvalidRequest,
-                        format!("Unknown or external configuration key: {name}"),
-                    )
-                    .at(conbira::here!()));
-                }
-                let encrypted = conbira::app_config::requires_encryption(name);
+            for component in selected {
+                let name = component.as_str();
+                let value: toml::Value = match settings.get(name) {
+                    Err(config::ConfigError::NotFound(_)) if *all && !component.is_required() => {
+                        continue;
+                    }
+                    result => result.map_err_invalid_request(
+                        format!("Missing or invalid component configuration: {name}"),
+                        conbira::here!(),
+                    )?,
+                };
+                let encrypted = component.requires_encryption();
                 if encrypted && dek_id.is_none() {
                     return Err(Error::new(
                         Code::InvalidRequest,
@@ -91,15 +98,11 @@ pub async fn config(options: &conbira::option::Options, command: &ConfigCommand)
                     )
                     .at(conbira::here!()));
                 }
-                let value: toml::Value = settings.get(name).map_err_invalid_request(
-                    "Missing or invalid component configuration",
-                    conbira::here!(),
-                )?;
                 let value = Zeroizing::new(toml::to_string(&value).map_err_internal(
                     "Failed to serialize component configuration",
                     conbira::here!(),
                 )?);
-                validate(name, &value)?;
+                component.validate(&value)?;
                 values.push((name, value, encrypted));
             }
             let mut tx = db
@@ -124,7 +127,10 @@ pub async fn config(options: &conbira::option::Options, command: &ConfigCommand)
             }
         }
         ConfigCommand::Show { key, show_secret } => {
-            let may_contain_secret = !matches!(key.as_str(), "http" | "jwt" | "argon2");
+            let may_contain_secret = key
+                .parse::<Component>()
+                .map(|component| component.requires_encryption())
+                .unwrap_or(true);
             if may_contain_secret && !show_secret {
                 return Err(Error::new(
                     Code::InvalidRequest,
@@ -140,48 +146,6 @@ pub async fn config(options: &conbira::option::Options, command: &ConfigCommand)
                 Error::new(Code::NotFound, "Configuration not found").at(conbira::here!())
             })?;
             print!("{}", *value);
-        }
-    }
-    Ok(())
-}
-
-fn validate(key: &str, value: &str) -> Result<()> {
-    fn parse<T: serde::de::DeserializeOwned>(value: &str) -> Result<T> {
-        espr::config::load_str(value, config::FileFormat::Toml, None)
-            .map_err_invalid_request("Invalid component TOML configuration", conbira::here!())
-    }
-    match key {
-        "http" => {
-            parse::<espr::http::Config>(value)?;
-        }
-        "tls" => {
-            parse::<espr::tls::Base64Config>(value)?;
-        }
-        "jwt" => {
-            parse::<espr::jwt::Config>(value)?;
-        }
-        "ed25519" => {
-            parse::<espr::jwt::ed25519::Base64Config>(value)?;
-        }
-        "cache" => {
-            parse::<espr::cache::Config>(value)?;
-        }
-        "argon2" => {
-            parse::<espr::hash::argon2::Config>(value)?;
-        }
-        "auth" => {
-            let config: conbira::app::auth::Config = parse(value)?;
-            if let Some(oidc) = config.google_oidc {
-                oidc.validate()?;
-            }
-        }
-        "file_asset" => {
-            parse::<conbira::app::file_asset::config::Config>(value)?;
-        }
-        _ => {
-            return Err(
-                Error::new(Code::InvalidRequest, "Unknown configuration key").at(conbira::here!()),
-            );
         }
     }
     Ok(())

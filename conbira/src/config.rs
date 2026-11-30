@@ -1,4 +1,8 @@
+pub mod component;
+
 use std::path::Path;
+
+use component::Component;
 
 use crate::error::ResultExt as _;
 
@@ -47,8 +51,9 @@ impl BootstrapConfig {
         async fn read<T: serde::de::DeserializeOwned>(
             service: &crate::app_config::ConfigService<'_>,
             handle: &mut espr::sqlxdb::Handle<'_, sqlx::Postgres>,
-            key: &str,
+            component: Component,
         ) -> crate::Result<Option<T>> {
+            let key = component.as_str();
             match service.get(handle, key).await? {
                 Some(value) => espr::config::load_str(&value, config::FileFormat::Toml, None)
                     .map(Some)
@@ -56,17 +61,25 @@ impl BootstrapConfig {
                         format!("Invalid stored configuration: {key}"),
                         crate::here!(),
                     ),
+                None if component.is_required() => Err(crate::Error::new(
+                    crate::Code::InvalidConfiguration,
+                    format!("Missing stored configuration: {key}"),
+                )
+                .at(crate::here!())),
                 None => Ok(None),
             }
         }
         macro_rules! required {
-            ($key:literal) => {
-                read(&service, &mut conn.handle(), $key)
+            ($component:ident) => {
+                read(&service, &mut conn.handle(), Component::$component)
                     .await?
                     .ok_or_else(|| {
                         crate::Error::new(
                             crate::Code::InvalidConfiguration,
-                            format!("Missing stored configuration: {}", $key),
+                            format!(
+                                "Missing stored configuration: {}",
+                                Component::$component.as_str()
+                            ),
                         )
                         .at(crate::here!())
                     })?
@@ -76,14 +89,14 @@ impl BootstrapConfig {
             trace: self.trace,
             database: self.database,
             kms: self.kms,
-            cache: required!("cache"),
-            http: required!("http"),
-            tls: read(&service, &mut conn.handle(), "tls").await?,
-            jwt: required!("jwt"),
-            ed25519: required!("ed25519"),
-            argon2: required!("argon2"),
-            auth: required!("auth"),
-            file_asset: required!("file_asset"),
+            cache: required!(Cache),
+            http: required!(Http),
+            tls: read(&service, &mut conn.handle(), Component::Tls).await?,
+            jwt: required!(Jwt),
+            ed25519: required!(Ed25519),
+            argon2: required!(Argon2),
+            auth: required!(Auth),
+            file_asset: required!(FileAsset),
         })
     }
 }

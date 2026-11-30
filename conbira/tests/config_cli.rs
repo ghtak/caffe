@@ -172,6 +172,15 @@ async fn applies_selected_configuration_and_shows_secrets_only_when_requested() 
         assert!(String::from_utf8_lossy(&hidden.stderr).contains("Use --show-secret"));
         let shown = fixture.success(&["config", "show", "--key", "ed25519", "--show-secret"])?;
         assert!(String::from_utf8(shown.stdout)?.contains("cHJpdmF0ZQ=="));
+        let mut source = std::fs::read_to_string(&fixture.source)?;
+        source.push_str("\n[tls]\ncert_chain = 'Y2VydA=='\nprivate_key = 'a2V5'\n");
+        std::fs::write(&fixture.source, source)?;
+        fixture.success(&["config", "apply", "--all", "--dek-id", "test-dek"])?;
+        let tls_dek: String =
+            sqlx::query_scalar("SELECT dek_id FROM conbira_app_configs WHERE key = 'tls'")
+                .fetch_one(&mut fixture.db)
+                .await?;
+        assert_eq!(tls_dek, "test-dek");
         Ok(())
     })
     .await
@@ -190,7 +199,7 @@ async fn loads_required_settings_from_database_and_trace_from_bootstrap() -> any
         let bootstrap = conbira::config::BootstrapConfig::load(&local_only, Some(&fixture.dir.path().join("absent.env")))?;
         let missing = bootstrap.clone().load_database().await.unwrap_err();
         assert!(format!("{missing:?}").contains("cache"));
-        fixture.success(&["config", "apply", "--key", "cache,jwt,argon2,auth,file_asset", "--dek-id", "test-dek"])?;
+        fixture.success(&["config", "apply", "--all", "--dek-id", "test-dek"])?;
         sqlx::query("INSERT INTO conbira_app_configs (key, value) VALUES ('trace', '[console]\nfilter = \"error\"')").execute(&mut fixture.db).await?;
         let config = bootstrap.load_database().await?;
         assert_eq!(config.http.bind_addr.to_string(), "127.0.0.1:19090");
