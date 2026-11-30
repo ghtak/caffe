@@ -110,8 +110,10 @@ fn generate_tls(config: &Config, names: &[String]) -> Result<()> {
         )
         .at(conbira::here!())
     })?;
-    create_parent_directories(&[&tls.cert_path, &tls.key_path])?;
-    espr::tls::generate(tls, names)
+    let names: Vec<&str> = names.iter().map(String::as_str).collect();
+    let generated = espr::tls::Config::generate_self_signed(&names)
+        .map_err_internal("Failed to generate TLS certificate", conbira::here!())?;
+    tls.save(&generated)
         .map_err_internal("Failed to generate TLS certificate", conbira::here!())?;
     Ok(())
 }

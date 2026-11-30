@@ -35,7 +35,7 @@ pub fn make_request_span<B>(request: &axum::http::Request<B>) -> tracing::Span {
 #[derive(Debug, Clone, Deserialize)]
 pub struct Config {
     pub bind_addr: SocketAddr,
-    pub tls: Option<tls::Config>,
+    pub tls: Option<tls::FileConfig>,
     pub static_files: Option<StaticFiles>,
 }
 

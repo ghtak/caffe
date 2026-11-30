@@ -74,12 +74,8 @@ fn load_dotenv<P: AsRef<Path>>(path: P) -> espr::Result<()> {
     }
 }
 
-fn generate_tls(config: &espr::tls::Config, names: &[String]) -> espr::Result<()> {
-    for path in [&config.cert_path, &config.key_path] {
-        if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
-            std::fs::create_dir_all(parent)?;
-        }
-    }
-    espr::tls::generate(config, names)?;
-    Ok(())
+fn generate_tls(config: &espr::tls::FileConfig, names: &[String]) -> espr::Result<()> {
+    let names: Vec<&str> = names.iter().map(String::as_str).collect();
+    let tls = espr::tls::Config::generate_self_signed(&names)?;
+    config.save(&tls)
 }
