@@ -56,7 +56,9 @@ function AdminCatalogRoute({ catalog }: { catalog: Catalog }) {
     <AdminCatalogPage
       catalog={catalog}
       token={session.token}
-      canCreatePermission={can(session.permissions, ['rbac.permission.manage'])}
+      canManage={can(session.permissions, [
+        catalog === 'roles' ? 'rbac.role.manage' : 'rbac.permission.manage',
+      ])}
     />
   )
 }

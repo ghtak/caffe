@@ -7,10 +7,10 @@ export const rbacKeys = {
   catalog: (catalog: Catalog) => [...rbacKeys.all, catalog] as const,
 }
 
-export function createPermissionOptions(token: string) {
+export function createCatalogItemOptions(catalog: Catalog, token: string) {
   return mutationOptions({
     mutationFn: async (value: { code: string; name: string; description: string }) => {
-      await apiClient.post('/api/rbac/permissions', {
+      await apiClient.post(`/api/rbac/${catalog}`, {
         headers: { Authorization: `Bearer ${token}` },
         json: value,
         retry: 0,
@@ -19,10 +19,10 @@ export function createPermissionOptions(token: string) {
   })
 }
 
-export function deletePermissionOptions(token: string) {
+export function deleteCatalogItemOptions(catalog: Catalog, token: string) {
   return mutationOptions({
     mutationFn: async (id: number) => {
-      await apiClient.delete(`/api/rbac/permissions/${id}`, {
+      await apiClient.delete(`/api/rbac/${catalog}/${id}`, {
         headers: { Authorization: `Bearer ${token}` },
         retry: 0,
       })

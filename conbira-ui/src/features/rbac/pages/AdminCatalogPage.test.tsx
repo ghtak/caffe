@@ -119,3 +119,75 @@ describe('삭제 edge', () => {
     expect(screen.getByText('항목 조회')).toBeVisible()
   })
 })
+
+describe('role contract', () => {
+  it('역할을 추가하고 확인 후 삭제한다', async () => {
+    const user = userEvent.setup()
+    const role = { id: 7, code: 'editor', name: '편집자', description: '편집' }
+    let created = false
+    let body: unknown
+    server.use(
+      session(['rbac.read', 'rbac.role.manage']),
+      http.get('*/api/rbac/roles', () => HttpResponse.json({ data: created ? [role] : [] })),
+      http.post('*/api/rbac/roles', async ({ request }) => {
+        body = await request.json()
+        created = true
+        return HttpResponse.json({ data: role })
+      }),
+      http.delete('*/api/rbac/roles/7', () => {
+        created = false
+        return HttpResponse.json({ code: 'OK' })
+      }),
+    )
+    renderWithProviders('/admin/roles', 'admin-token')
+    await user.click(await screen.findByRole('button', { name: '역할 추가' }))
+    const create = screen.getByRole('dialog', { name: '역할 추가' })
+    await user.type(within(create).getByLabelText('코드'), role.code)
+    await user.type(within(create).getByLabelText('이름'), role.name)
+    await user.type(within(create).getByLabelText('설명'), role.description)
+    await user.click(within(create).getByRole('button', { name: '추가' }))
+    expect(await screen.findByText(role.name)).toBeVisible()
+    expect(body).toEqual({ code: role.code, name: role.name, description: role.description })
+    await user.click(screen.getByRole('button', { name: '편집자 (editor) 삭제' }))
+    const dialog = screen.getByRole('dialog', { name: '역할 삭제 확인' })
+    expect(created).toBe(true)
+    await user.click(within(dialog).getByRole('button', { name: '삭제 확인' }))
+    expect(await screen.findByText('등록된 역할이 없습니다.')).toBeVisible()
+  })
+  it('역할 관리 권한이 없으면 추가와 삭제 버튼을 표시하지 않는다', async () => {
+    server.use(
+      session(['rbac.read', 'rbac.permission.manage']),
+      http.get('*/api/rbac/roles', () =>
+        HttpResponse.json({ data: [{ id: 7, code: 'editor', name: '편집자', description: '' }] }),
+      ),
+    )
+    renderWithProviders('/admin/roles', 'admin-token')
+    expect(await screen.findByText('편집자')).toBeVisible()
+    expect(screen.queryByRole('button', { name: '역할 추가' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '편집자 (editor) 삭제' })).not.toBeInTheDocument()
+  })
+})
+
+describe('role edge', () => {
+  it('연결된 역할의 삭제를 거부하고 연결 해제를 안내한다', async () => {
+    const user = userEvent.setup()
+    server.use(
+      session(['rbac.read', 'rbac.role.manage']),
+      http.get('*/api/rbac/roles', () =>
+        HttpResponse.json({ data: [{ id: 7, code: 'editor', name: '편집자', description: '' }] }),
+      ),
+      http.delete('*/api/rbac/roles/7', () =>
+        HttpResponse.json({ message: 'Role is assigned to a user or permission' }, { status: 400 }),
+      ),
+    )
+    renderWithProviders('/admin/roles', 'admin-token')
+    await user.click(await screen.findByRole('button', { name: '편집자 (editor) 삭제' }))
+    const dialog = screen.getByRole('dialog', { name: '역할 삭제 확인' })
+    await user.click(within(dialog).getByRole('button', { name: '삭제 확인' }))
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent(
+      '사용자 또는 권한에 연결된 역할은 삭제할 수 없습니다',
+    )
+    await user.click(within(dialog).getByRole('button', { name: '취소' }))
+    expect(screen.getByText('편집자')).toBeVisible()
+  })
+})

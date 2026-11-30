@@ -15,7 +15,7 @@ import {
   TableHeader,
   TableRow,
 } from '@/shared/components/ui/Table'
-import { catalogOptions, deletePermissionOptions, rbacKeys } from '../api/catalog'
+import { catalogOptions, deleteCatalogItemOptions, rbacKeys } from '../api/catalog'
 import type { Catalog } from '../types/catalog.types'
 
 function catalogErrorMessage(error: unknown) {
@@ -29,50 +29,52 @@ function catalogErrorMessage(error: unknown) {
 export function CatalogList({
   catalog,
   token,
-  canDeletePermission,
+  canManage,
 }: {
   catalog: Catalog
   token: string
-  canDeletePermission: boolean
+  canManage: boolean
 }) {
   const label = catalog === 'roles' ? '역할' : '권한'
   const list = useQuery(catalogOptions(catalog, token))
   const [selected, setSelected] = useState<{ id: number; code: string; name: string } | null>(null)
   const queryClient = useQueryClient()
   const deletion = useMutation({
-    ...deletePermissionOptions(token),
+    ...deleteCatalogItemOptions(catalog, token),
     onSuccess: () => {
       setSelected(null)
-      void queryClient.invalidateQueries({ queryKey: rbacKeys.catalog('permissions') })
+      void queryClient.invalidateQueries({ queryKey: rbacKeys.catalog(catalog) })
     },
   })
   const status = isHTTPError(deletion.error) ? deletion.error.response.status : undefined
   const error =
     status === 400
-      ? '역할에 연결된 권한은 삭제할 수 없습니다. 역할에서 권한을 먼저 해제해 주세요.'
+      ? catalog === 'roles'
+        ? '사용자 또는 권한에 연결된 역할은 삭제할 수 없습니다. 연결을 먼저 해제해 주세요.'
+        : '역할에 연결된 권한은 삭제할 수 없습니다. 역할에서 권한을 먼저 해제해 주세요.'
       : status === 403
-        ? '권한을 삭제할 권한이 없습니다.'
+        ? `${label}을 삭제할 권한이 없습니다.`
         : status === 401
           ? '로그인 세션이 만료되었습니다.'
           : status === 404
-            ? '이미 삭제된 권한입니다. 목록을 새로고침해 주세요.'
-            : '권한을 삭제하지 못했습니다. 다시 시도해 주세요.'
+            ? `이미 삭제된 ${label}입니다. 목록을 새로고침해 주세요.`
+            : `${label}을 삭제하지 못했습니다. 다시 시도해 주세요.`
 
   return (
     <div className="w-full min-w-0">
       {selected && (
         <Dialog
-          labelledBy="permission-delete-title"
+          labelledBy="catalog-delete-title"
           busy={deletion.isPending}
           onClose={() => setSelected(null)}
           className="fixed inset-0 m-auto w-[calc(100%-2rem)] max-w-lg rounded-xl border bg-card p-6 text-card-foreground shadow-xl backdrop:bg-black/50"
         >
           <div className="grid gap-4">
-            <h2 id="permission-delete-title" className="text-lg font-semibold">
-              권한 삭제 확인
+            <h2 id="catalog-delete-title" className="text-lg font-semibold">
+              {label} 삭제 확인
             </h2>
             <p>
-              ‘{selected.name}’ ({selected.code}) 권한을 삭제할까요?
+              ‘{selected.name}’ ({selected.code}) {label}을 삭제할까요?
             </p>
             {deletion.isError && (
               <Alert variant="destructive">
@@ -136,7 +138,7 @@ export function CatalogList({
               <TableHead className="px-4" scope="col">
                 설명
               </TableHead>
-              {catalog === 'permissions' && canDeletePermission && (
+              {canManage && (
                 <TableHead className="px-4" scope="col">
                   관리
                 </TableHead>
@@ -163,7 +165,7 @@ export function CatalogList({
                 <TableCell className="px-4 py-3 whitespace-normal text-muted-foreground">
                   {description}
                 </TableCell>
-                {catalog === 'permissions' && canDeletePermission && (
+                {canManage && (
                   <TableCell className="px-4 py-3">
                     <Button
                       type="button"
