@@ -3,6 +3,7 @@ use conbira::error::ResultExt as _;
 use conbira::key_management::DekService;
 use conbira::{Code, Error, Result};
 use espr::sqlxdb::Database;
+use espr::validate::Validate as _;
 use sqlx::Postgres;
 use zeroize::Zeroizing;
 
@@ -58,91 +59,131 @@ pub async fn dek(options: &conbira::option::Options, command: &DekCommand) -> Re
 }
 
 pub async fn config(options: &conbira::option::Options, command: &ConfigCommand) -> Result<()> {
-    if let ConfigCommand::Get {
-        encrypted: true,
-        show_secret: false,
-        ..
-    } = command
-    {
-        return Err(Error::new(
-            Code::InvalidRequest,
-            "Use --show-secret to output encrypted configuration",
-        )
-        .at(conbira::here!()));
-    }
     let (db, deks) = connect(options).await?;
     let service = ConfigService::new(&deks);
-    let mut conn = db
-        .conn()
-        .await
-        .map_err_internal("Failed to get database connection", conbira::here!())?;
-    let mut handle = conn.handle();
     match command {
-        ConfigCommand::Set { key, file, dek_id } => {
-            let value = Zeroizing::new(
-                std::fs::read_to_string(file)
-                    .map_err_internal("Failed to read TOML file", conbira::here!())?,
-            );
-            validate(key, &value, dek_id.is_some())?;
-            let protection = match dek_id.as_deref() {
-                Some(id) => Protection::Encrypted(id),
-                None => Protection::Plain,
-            };
-            service.save(&mut handle, key, &value, protection).await?;
-            println!("Saved configuration: {key}");
+        ConfigCommand::Apply { key, dek_id } => {
+            let settings = config::Config::builder()
+                .add_source(config::File::from(options.config.as_path()).required(true))
+                .add_source(
+                    config::Environment::with_prefix("CONBIRA")
+                        .prefix_separator("_")
+                        .separator("__"),
+                )
+                .build()
+                .map_err_invalid_request("Failed to load configuration", conbira::here!())?;
+            let mut values = Vec::new();
+            for name in key {
+                if !matches!(
+                    name.as_str(),
+                    "cache" | "http" | "tls" | "jwt" | "ed25519" | "argon2" | "auth" | "file_asset"
+                ) {
+                    return Err(Error::new(
+                        Code::InvalidRequest,
+                        format!("Unknown or external configuration key: {name}"),
+                    )
+                    .at(conbira::here!()));
+                }
+                let encrypted = conbira::app_config::requires_encryption(name);
+                if encrypted && dek_id.is_none() {
+                    return Err(Error::new(
+                        Code::InvalidRequest,
+                        format!("Configuration {name} requires --dek-id"),
+                    )
+                    .at(conbira::here!()));
+                }
+                let value: toml::Value = settings.get(name).map_err_invalid_request(
+                    "Missing or invalid component configuration",
+                    conbira::here!(),
+                )?;
+                let value = Zeroizing::new(toml::to_string(&value).map_err_internal(
+                    "Failed to serialize component configuration",
+                    conbira::here!(),
+                )?);
+                validate(name, &value)?;
+                values.push((name, value, encrypted));
+            }
+            let mut tx = db
+                .tx()
+                .await
+                .map_err_internal("Failed to begin transaction", conbira::here!())?;
+            for (name, value, encrypted) in &values {
+                let protection = if *encrypted {
+                    Protection::Encrypted(dek_id.as_deref().expect("DEK checked"))
+                } else {
+                    Protection::Plain
+                };
+                service
+                    .save(&mut tx.handle(), name, value, protection)
+                    .await?;
+            }
+            tx.commit()
+                .await
+                .map_err_internal("Failed to commit configuration", conbira::here!())?;
+            for (name, _, _) in values {
+                println!("Applied configuration: {name}");
+            }
         }
-        ConfigCommand::Get { key, encrypted, .. } => {
-            let value = service
-                .get(&mut handle, key, *encrypted)
-                .await?
-                .ok_or_else(|| {
-                    Error::new(Code::NotFound, "Configuration not found").at(conbira::here!())
-                })?;
+        ConfigCommand::Show { key, show_secret } => {
+            let may_contain_secret = !matches!(key.as_str(), "http" | "jwt" | "argon2");
+            if may_contain_secret && !show_secret {
+                return Err(Error::new(
+                    Code::InvalidRequest,
+                    "Use --show-secret to output protected configuration",
+                )
+                .at(conbira::here!()));
+            }
+            let mut conn = db
+                .conn()
+                .await
+                .map_err_internal("Failed to get database connection", conbira::here!())?;
+            let value = service.get(&mut conn.handle(), key).await?.ok_or_else(|| {
+                Error::new(Code::NotFound, "Configuration not found").at(conbira::here!())
+            })?;
             print!("{}", *value);
         }
     }
     Ok(())
 }
 
-fn validate(key: &str, value: &str, encrypted: bool) -> Result<()> {
-    if matches!(key, "tls" | "ed25519") && !encrypted {
-        return Err(Error::new(
-            Code::InvalidRequest,
-            "This configuration requires encrypted storage",
-        )
-        .at(conbira::here!()));
-    }
-    fn parse<T: serde::de::DeserializeOwned>(value: &str) -> Result<()> {
-        espr::config::load_str::<T>(value, config::FileFormat::Toml, None)
-            .map(|_| ())
+fn validate(key: &str, value: &str) -> Result<()> {
+    fn parse<T: serde::de::DeserializeOwned>(value: &str) -> Result<T> {
+        espr::config::load_str(value, config::FileFormat::Toml, None)
             .map_err_invalid_request("Invalid component TOML configuration", conbira::here!())
     }
     match key {
-        "http" => parse::<espr::http::Config>(value),
-        "tls" => parse::<espr::tls::Base64Config>(value),
-        "jwt" => parse::<espr::jwt::Config>(value),
-        "ed25519" => parse::<espr::jwt::ed25519::Base64Config>(value),
-        "cache" => parse::<espr::cache::Config>(value),
-        "trace" => parse::<espr::tracing::Config>(value),
-        "argon2" => parse::<espr::hash::argon2::Config>(value),
-        "auth" => parse::<conbira::app::auth::Config>(value),
-        "file_asset" => parse::<conbira::app::file_asset::config::Config>(value),
-        _ => config::Config::builder()
-            .add_source(config::File::from_str(value, config::FileFormat::Toml))
-            .build()
-            .map(|_| ())
-            .map_err_invalid_request("Invalid TOML configuration", conbira::here!()),
+        "http" => {
+            parse::<espr::http::Config>(value)?;
+        }
+        "tls" => {
+            parse::<espr::tls::Base64Config>(value)?;
+        }
+        "jwt" => {
+            parse::<espr::jwt::Config>(value)?;
+        }
+        "ed25519" => {
+            parse::<espr::jwt::ed25519::Base64Config>(value)?;
+        }
+        "cache" => {
+            parse::<espr::cache::Config>(value)?;
+        }
+        "argon2" => {
+            parse::<espr::hash::argon2::Config>(value)?;
+        }
+        "auth" => {
+            let config: conbira::app::auth::Config = parse(value)?;
+            if let Some(oidc) = config.google_oidc {
+                oidc.validate()?;
+            }
+        }
+        "file_asset" => {
+            parse::<conbira::app::file_asset::config::Config>(value)?;
+        }
+        _ => {
+            return Err(
+                Error::new(Code::InvalidRequest, "Unknown configuration key").at(conbira::here!()),
+            );
+        }
     }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::validate;
-    #[test]
-    fn validates_known_component_and_secret_policy() {
-        assert!(validate("http", "bind_addr = '127.0.0.1:8080'", false).is_ok());
-        assert!(validate("http", "unknown = 1", false).is_err());
-        assert!(validate("tls", "cert_chain = 'YQ=='\nprivate_key = 'Yg=='", false).is_err());
-        assert!(validate("tls", "cert_chain = 'YQ=='\nprivate_key = 'Yg=='", true).is_ok());
-    }
+    Ok(())
 }

@@ -48,20 +48,18 @@ impl<'a> ConfigService<'a> {
         }
     }
 
-    /// `encrypted` states the caller's policy, so a secret cannot be read as
-    /// plaintext.
+    /// Decrypt values with a DEK, or return plaintext values as stored.
     pub async fn get(
         &self,
         handle: &mut Handle<'_, Postgres>,
         key: &str,
-        encrypted: bool,
     ) -> Result<Option<Zeroizing<String>>> {
         let Some((value, dek_id)) = repository::find(handle, key).await? else {
             return Ok(None);
         };
-        match (encrypted, dek_id) {
-            (false, None) => Ok(Some(Zeroizing::new(value))),
-            (true, Some(dek_id)) => {
+        match dek_id {
+            None => Ok(Some(Zeroizing::new(value))),
+            Some(dek_id) => {
                 let payload: EncryptedPayload = value
                     .parse()
                     .map_err_internal("Invalid encrypted application config", crate::here!())?;
@@ -79,7 +77,6 @@ impl<'a> ConfigService<'a> {
                     .map_err_internal("Invalid application config encoding", crate::here!())?;
                 Ok(Some(Zeroizing::new(text.to_owned())))
             }
-            _ => Err(Error::internal("Application config protection mismatch").at(crate::here!())),
         }
     }
 }
@@ -119,7 +116,7 @@ mod tests {
                     .await?;
                 assert_eq!(
                     service
-                        .get(&mut handle, "http.port", false)
+                        .get(&mut handle, "http.port")
                         .await?
                         .unwrap()
                         .as_str(),
@@ -127,7 +124,7 @@ mod tests {
                 );
                 assert_eq!(
                     service
-                        .get(&mut handle, "secret.key", true)
+                        .get(&mut handle, "secret.key")
                         .await?
                         .unwrap()
                         .as_str(),
@@ -140,9 +137,7 @@ mod tests {
                 .await?;
                 assert!(!stored.contains("private"));
                 assert_eq!(id.as_deref(), Some("test-dek"));
-                assert!(service.get(&mut handle, "http.port", true).await.is_err());
-                assert!(service.get(&mut handle, "secret.key", false).await.is_err());
-                assert!(service.get(&mut handle, "absent", false).await?.is_none());
+                assert!(service.get(&mut handle, "absent").await?.is_none());
                 Ok(())
             })
             .await
@@ -159,7 +154,7 @@ mod tests {
                 deks.create(&mut handle, "test-dek", None).await?;
                 service.save(&mut handle, "secret.a", "private", Protection::Encrypted("test-dek")).await?;
                 sqlx::query("INSERT INTO conbira_app_configs (key, value, dek_id) SELECT 'secret.b', value, dek_id FROM conbira_app_configs WHERE key = 'secret.a'").execute(handle.conn()).await?;
-                assert!(service.get(&mut handle, "secret.b", true).await.is_err());
+                assert!(service.get(&mut handle, "secret.b").await.is_err());
                 Ok(())
             }).await
         }

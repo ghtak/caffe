@@ -52,7 +52,7 @@ access_token_ttl_seconds = 900
 private_key = ""
 public_key = ""
 
-# Optional KMS: set CONBIRA_KMS__KEYS and CONBIRA_KMS__PRIMARY_KEK_ID.
+# Required KMS: set CONBIRA_KMS__KEYS and CONBIRA_KMS__PRIMARY_KEK_ID.
 # [kms]
 # keys = ""
 # primary_kek_id = ""

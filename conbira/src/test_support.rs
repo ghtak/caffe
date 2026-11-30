@@ -92,10 +92,19 @@ impl TestContext {
             max_connections,
         };
         let dir = TestDir::new()?;
-        let mut app_config = crate::config::Config::load(
-            Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/config.toml")),
-            Some(&dir.0.join("missing.env")),
+        let config_path = dir.0.join("config.toml");
+        let config_text = std::fs::read_to_string(Path::new(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/config.toml"
+        )))?;
+        std::fs::write(
+            &config_path,
+            format!(
+                "{config_text}\n[kms]\nkeys = 'test-kek:AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE='\nprimary_kek_id = 'test-kek'\n"
+            ),
         )?;
+        let mut app_config =
+            crate::config::Config::load(&config_path, Some(&dir.0.join("missing.env")))?;
         app_config.cache.url =
             std::env::var("CAFFE_CACHE_URL").unwrap_or_else(|_| "redis://192.168.1.20:6379".into());
         app_config.ed25519 =

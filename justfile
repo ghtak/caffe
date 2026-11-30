@@ -109,23 +109,22 @@ conbira-cli-kek-add id:
 conbira-cli-dek-generate id *options:
     @id="$1"; shift; cargo run -p conbira --bin conbira-cli -- dek generate --id "$id" "$@"
 
-# TOML 설정 저장 (추가 옵션: --dek-id)
-# 예: just conbira-cli-config-set http http.toml
-# 예: just conbira-cli-config-set tls tls.toml --dek-id config-2026-11
+# 설정 파일과 환경변수의 선택 항목을 DB에 반영
+# 예: just conbira-cli-config-apply --key http --key auth --dek-id config-2026-11
 [group: 'conbira']
 [working-directory: 'conbira']
 [positional-arguments]
-conbira-cli-config-set key file *options:
-    @key="$1"; file="$2"; shift 2; cargo run -p conbira --bin conbira-cli -- config set --key "$key" --file "$file" "$@"
+conbira-cli-config-apply *options:
+    @cargo run -p conbira --bin conbira-cli -- config apply "$@"
 
-# TOML 설정 조회 (추가 옵션: --encrypted, --show-secret)
-# 예: just conbira-cli-config-get http
-# 예: just conbira-cli-config-get tls --encrypted --show-secret
+# DB 설정 조회 (민감 설정은 --show-secret 필요)
+# 예: just conbira-cli-config-show http
+# 예: just conbira-cli-config-show tls --show-secret
 [group: 'conbira']
 [working-directory: 'conbira']
 [positional-arguments]
-conbira-cli-config-get key *options:
-    @key="$1"; shift; cargo run -p conbira --bin conbira-cli -- config get --key "$key" "$@"
+conbira-cli-config-show key *options:
+    @key="$1"; shift; cargo run -p conbira --bin conbira-cli -- config show --key "$key" "$@"
 
 # 프런트엔드 의존성 설치
 [group: 'conbira-ui']

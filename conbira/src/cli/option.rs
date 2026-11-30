@@ -85,22 +85,19 @@ pub(crate) enum DekCommand {
 
 #[derive(Subcommand)]
 pub(crate) enum ConfigCommand {
-    /// Save one component TOML document.
-    Set {
-        #[arg(long)]
-        key: String,
-        #[arg(long)]
-        file: PathBuf,
+    /// Apply selected components from the configured TOML and environment.
+    Apply {
+        #[arg(long, required = true, value_delimiter = ',')]
+        key: Vec<String>,
         #[arg(long)]
         dek_id: Option<String>,
     },
-    /// Print a component TOML document.
-    Get {
+    /// Print a stored component TOML document.
+    Show {
         #[arg(long)]
         key: String,
+        /// Permit displaying a protected component.
         #[arg(long)]
-        encrypted: bool,
-        #[arg(long, requires = "encrypted")]
         show_secret: bool,
     },
 }
