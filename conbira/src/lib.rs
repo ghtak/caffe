@@ -8,6 +8,7 @@ macro_rules! here {
 pub mod app;
 pub mod config;
 pub mod error;
+pub mod key_management;
 pub mod option;
 
 pub use error::{Code, Error, Result};
