@@ -59,7 +59,11 @@ impl Container {
             .hash("dummy login password".into())
             .await?;
 
-        let jwt_token_service = espr::jwt::TokenService::new(&config.jwt)
+        let jwt_keys = config
+            .ed25519
+            .load()
+            .map_err_internal("Failed to load Ed25519 keys", crate::here!())?;
+        let jwt_token_service = espr::jwt::TokenService::new(&config.jwt, &jwt_keys)
             .map_err_internal("Failed to initialize jwt", crate::here!())?;
 
         let refresh_token_service =

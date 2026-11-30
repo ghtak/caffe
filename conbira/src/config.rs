@@ -10,6 +10,7 @@ pub struct Config {
     pub http: espr::http::Config,
     pub tls: Option<espr::tls::Base64Config>,
     pub jwt: espr::jwt::Config,
+    pub ed25519: espr::jwt::ed25519::Base64Config,
     pub argon2: espr::hash::argon2::Config,
     pub auth: crate::app::auth::Config,
     pub file_asset: crate::app::file_asset::config::Config,
@@ -38,12 +39,17 @@ mod tests {
     fn tls_environment_settings_are_optional_and_decoded() {
         const MARKER: &str = "CAFFE_TLS_CONFIG_TEST";
         if let Ok(mode) = std::env::var(MARKER) {
-            let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("config.toml");
+            let path =
+                std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/config.toml");
             let config = espr::config::load::<super::Config>(path, Some("CONBIRA"));
             match mode.as_str() {
                 "absent" => assert!(config.unwrap().tls.is_none()),
                 "present" => {
-                    let tls = config.unwrap().tls.unwrap().load().unwrap();
+                    let config = config.unwrap();
+                    let keys = config.ed25519.load().unwrap();
+                    assert_eq!(&*keys.private_key, b"private key");
+                    assert_eq!(keys.public_key, b"public key");
+                    let tls = config.tls.unwrap().load().unwrap();
                     assert_eq!(tls.cert_chain, b"certificate");
                     assert_eq!(&*tls.private_key, b"private key");
                 }
@@ -70,6 +76,8 @@ mod tests {
             }
             if mode == "present" {
                 command.env("CONBIRA_TLS__PRIVATE_KEY", "cHJpdmF0ZSBrZXk=");
+                command.env("CONBIRA_ED25519__PRIVATE_KEY", "cHJpdmF0ZSBrZXk=");
+                command.env("CONBIRA_ED25519__PUBLIC_KEY", "cHVibGljIGtleQ==");
             }
             // Configuration is loaded in a process with isolated environment
             // variables.

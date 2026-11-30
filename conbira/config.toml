@@ -47,9 +47,10 @@ issuer = "conbira"
 audience = "conbira"
 access_token_ttl_seconds = 900
 
-[jwt.ed25519]
-key_path = "var/jwt/private.pem"
-public_key_path = "var/jwt/public.pem"
+[ed25519]
+# Set CONBIRA_ED25519__PRIVATE_KEY and CONBIRA_ED25519__PUBLIC_KEY to Base64-encoded PEM.
+private_key = ""
+public_key = ""
 
 [file_asset]
 max_size_bytes = 52428800

@@ -1,4 +1,3 @@
-use std::path::Path;
 use std::sync::Arc;
 
 use conbira::app::auth::user_create_local as create_local;
@@ -40,10 +39,7 @@ pub(crate) async fn run(options: option::CliOptions) -> Result<()> {
     }
     match (tls_names, ed25519_requested) {
         (Some(names), _) => generate_tls(&names),
-        (None, true) => {
-            let config = Config::load(&common.config, common.env_file.as_deref())?;
-            generate_ed25519(&config)
-        }
+        (None, true) => generate_ed25519(),
         (None, false) => {
             for example in [
                 "Examples:",
@@ -109,23 +105,11 @@ fn generate_tls(names: &[String]) -> Result<()> {
     Ok(())
 }
 
-fn generate_ed25519(config: &Config) -> Result<()> {
-    let keys = &config.jwt.ed25519;
-    create_parent_directories(&[&keys.key_path, &keys.public_key_path])?;
-    espr::jwt::ed25519::generate(keys)
+fn generate_ed25519() -> Result<()> {
+    let keys = espr::jwt::ed25519::Config::generate()
         .map_err_internal("Failed to generate Ed25519 keys", conbira::here!())?;
-    Ok(())
-}
-
-fn create_parent_directories(paths: &[&Path]) -> Result<()> {
-    for path in paths {
-        if let Some(parent) = path
-            .parent()
-            .filter(|parent| !parent.as_os_str().is_empty())
-        {
-            std::fs::create_dir_all(parent)
-                .map_err_internal("Failed to create parent directory", conbira::here!())?;
-        }
-    }
+    let encoded = espr::jwt::ed25519::Base64Config::from_config(&keys);
+    println!("CONBIRA_ED25519__PRIVATE_KEY={}", *encoded.private_key);
+    println!("CONBIRA_ED25519__PUBLIC_KEY={}", encoded.public_key);
     Ok(())
 }

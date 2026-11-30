@@ -29,7 +29,6 @@ pub struct Config {
     pub issuer: String,
     pub audience: String,
     pub access_token_ttl_seconds: u64,
-    pub ed25519: ed25519::Config,
 }
 
 /// Issues and verifies JWT access tokens.
@@ -41,7 +40,7 @@ pub struct TokenService {
 }
 
 impl TokenService {
-    pub fn new(config: &Config) -> crate::Result<Self> {
+    pub fn new(config: &Config, keys: &ed25519::Config) -> crate::Result<Self> {
         if config.issuer.is_empty() || config.audience.is_empty() {
             return Err(crate::Error::InvalidParameter(
                 "issuer and audience must not be empty".into(),
@@ -54,12 +53,10 @@ impl TokenService {
             ));
         }
 
-        let public_key = std::fs::read(&config.ed25519.public_key_path)?;
-        let decoding_key =
-            DecodingKey::from_ed_pem(&public_key).context("failed to load Ed25519 public key")?;
-        let private_key = std::fs::read(&config.ed25519.key_path)?;
-        let encoding_key =
-            EncodingKey::from_ed_pem(&private_key).context("failed to load Ed25519 private key")?;
+        let decoding_key = DecodingKey::from_ed_pem(&keys.public_key)
+            .context("failed to load Ed25519 public key")?;
+        let encoding_key = EncodingKey::from_ed_pem(&keys.private_key)
+            .context("failed to load Ed25519 private key")?;
 
         let mut validation = Validation::new(Algorithm::EdDSA);
         validation.set_issuer(&[&config.issuer]);
@@ -140,18 +137,12 @@ impl TokenService {
 mod tests {
     use super::*;
 
-    fn key_config(dir: &crate::test_support::TestDir) -> Config {
-        let config = Config {
+    fn key_config() -> Config {
+        Config {
             issuer: "https://auth.example.com".into(),
             audience: "api".into(),
             access_token_ttl_seconds: 900,
-            ed25519: ed25519::Config {
-                key_path: dir.path().join("private.pem"),
-                public_key_path: dir.path().join("public.pem"),
-            },
-        };
-        ed25519::generate(&config.ed25519).unwrap();
-        config
+        }
     }
 
     mod contract {
@@ -159,9 +150,9 @@ mod tests {
 
         #[test]
         fn issues_and_verifies_access_token() {
-            let dir = crate::test_support::TestDir::new("jwt").unwrap();
-            let config = key_config(&dir);
-            let service = TokenService::new(&config).unwrap();
+            let config = key_config();
+            let service =
+                TokenService::new(&config, &ed25519::Config::generate().unwrap()).unwrap();
             let user = serde_json::from_value(serde_json::json!({"name": "Kim"})).unwrap();
             let before = jiff::Timestamp::now().as_second();
 
@@ -183,8 +174,8 @@ mod tests {
 
         #[test]
         fn rejects_token_with_tampered_payload() {
-            let dir = crate::test_support::TestDir::new("jwt").unwrap();
-            let service = TokenService::new(&key_config(&dir)).unwrap();
+            let service =
+                TokenService::new(&key_config(), &ed25519::Config::generate().unwrap()).unwrap();
             let issued = service.issue("user-1", Default::default()).unwrap();
             let other = service.issue("user-2", Default::default()).unwrap();
             let (header, payload_and_signature) = issued.token.split_once('.').unwrap();
@@ -227,11 +218,23 @@ mod tests {
         use super::*;
 
         #[test]
+        fn rejects_mismatched_key_pair() {
+            let first = ed25519::Config::generate().unwrap();
+            let second = ed25519::Config::generate().unwrap();
+            let keys = ed25519::Config::new(first.private_key, second.public_key);
+            // A private key cannot be paired with an unrelated public key.
+            assert!(matches!(
+                TokenService::new(&key_config(), &keys),
+                Err(crate::Error::InvalidParameter(_))
+            ));
+        }
+
+        #[test]
         fn rejects_expiration_outside_the_timestamp_range() {
-            let dir = crate::test_support::TestDir::new("jwt").unwrap();
-            let mut config = key_config(&dir);
+            let mut config = key_config();
             config.access_token_ttl_seconds = jiff::Timestamp::MAX.as_second() as u64;
-            let service = TokenService::new(&config).unwrap();
+            let service =
+                TokenService::new(&config, &ed25519::Config::generate().unwrap()).unwrap();
             let result = service.issue("user-1", Default::default());
 
             // An unrepresentable expiration is reported as an invalid

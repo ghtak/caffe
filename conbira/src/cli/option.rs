@@ -16,7 +16,7 @@ pub(crate) struct CliOptions {
     #[arg(long, num_args = 1.., conflicts_with = "generate_ed25519")]
     pub generate_tls: Option<Vec<String>>,
 
-    /// Generate an Ed25519 key pair.
+    /// Generate an Ed25519 key pair as Base64 environment variables.
     #[arg(long)]
     pub generate_ed25519: bool,
 }

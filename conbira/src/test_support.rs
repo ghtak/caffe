@@ -18,15 +18,6 @@ impl TestDir {
         std::fs::create_dir(&path)?;
         Ok(Self(path))
     }
-
-    fn jwt_keys(&self) -> espr::Result<espr::jwt::ed25519::Config> {
-        let keys = espr::jwt::ed25519::Config {
-            key_path: self.0.join("private.pem"),
-            public_key_path: self.0.join("public.pem"),
-        };
-        espr::jwt::ed25519::generate(&keys)?;
-        Ok(keys)
-    }
 }
 
 impl Drop for TestDir {
@@ -38,13 +29,14 @@ pub(crate) fn jwt_service(
     audience: &str,
     access_token_ttl_seconds: u64,
 ) -> anyhow::Result<espr::jwt::TokenService> {
-    let dir = TestDir::new()?;
-    Ok(espr::jwt::TokenService::new(&espr::jwt::Config {
-        issuer: issuer.into(),
-        audience: audience.into(),
-        access_token_ttl_seconds,
-        ed25519: dir.jwt_keys()?,
-    })?)
+    Ok(espr::jwt::TokenService::new(
+        &espr::jwt::Config {
+            issuer: issuer.into(),
+            audience: audience.into(),
+            access_token_ttl_seconds,
+        },
+        &espr::jwt::ed25519::Config::generate()?,
+    )?)
 }
 
 const MIGRATIONS: &[&str] = &[
@@ -104,7 +96,8 @@ impl TestContext {
         )?;
         app_config.cache.url =
             std::env::var("CAFFE_CACHE_URL").unwrap_or_else(|_| "redis://192.168.1.20:6379".into());
-        app_config.jwt.ed25519 = dir.jwt_keys()?;
+        app_config.ed25519 =
+            espr::jwt::ed25519::Base64Config::from_config(&espr::jwt::ed25519::Config::generate()?);
         app_config.file_asset.s3.access_key_id = "test-access".into();
         app_config.file_asset.s3.secret_access_key = "test-secret".into();
         app_config.file_asset.s3.endpoint = Some("http://127.0.0.1:19000".into());
