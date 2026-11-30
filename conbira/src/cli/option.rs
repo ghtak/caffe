@@ -23,6 +23,16 @@ pub(crate) struct CliOptions {
 
 #[derive(Subcommand)]
 pub(crate) enum Command {
+    /// Manage stored data-encryption keys.
+    Dek {
+        #[command(subcommand)]
+        command: DekCommand,
+    },
+    /// Manage component TOML configuration.
+    Config {
+        #[command(subcommand)]
+        command: ConfigCommand,
+    },
     /// Generate or add a key-encryption key.
     Kek {
         #[command(subcommand)]
@@ -59,6 +69,39 @@ pub(crate) enum KekCommand {
     Add {
         #[arg(long)]
         id: String,
+    },
+}
+
+#[derive(Subcommand)]
+pub(crate) enum DekCommand {
+    /// Generate and persist a DEK.
+    Generate {
+        #[arg(long)]
+        id: String,
+        #[arg(long)]
+        description: Option<String>,
+    },
+}
+
+#[derive(Subcommand)]
+pub(crate) enum ConfigCommand {
+    /// Save one component TOML document.
+    Set {
+        #[arg(long)]
+        key: String,
+        #[arg(long)]
+        file: PathBuf,
+        #[arg(long)]
+        dek_id: Option<String>,
+    },
+    /// Print a component TOML document.
+    Get {
+        #[arg(long)]
+        key: String,
+        #[arg(long)]
+        encrypted: bool,
+        #[arg(long, requires = "encrypted")]
+        show_secret: bool,
     },
 }
 

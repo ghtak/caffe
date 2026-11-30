@@ -1,6 +1,7 @@
 // Espresso con birra
 #[path = "mod.rs"]
 mod cli;
+mod config_cli;
 mod migration;
 mod option;
 use clap::Parser;

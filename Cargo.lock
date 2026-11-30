@@ -935,6 +935,7 @@ dependencies = [
  "axum",
  "base64 0.22.1",
  "clap",
+ "config",
  "dotenvy",
  "espr",
  "espr-derive",

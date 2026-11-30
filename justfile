@@ -101,6 +101,32 @@ conbira-cli-kek-generate id:
 conbira-cli-kek-add id:
     @cargo run -p conbira --bin conbira-cli -- kek add --id "$1"
 
+# DEK 생성 및 저장 (추가 옵션: --description)
+# 예: just conbira-cli-dek-generate config-2026-11 --description "설정 암호화"
+[group: 'conbira']
+[working-directory: 'conbira']
+[positional-arguments]
+conbira-cli-dek-generate id *options:
+    @id="$1"; shift; cargo run -p conbira --bin conbira-cli -- dek generate --id "$id" "$@"
+
+# TOML 설정 저장 (추가 옵션: --dek-id)
+# 예: just conbira-cli-config-set http http.toml
+# 예: just conbira-cli-config-set tls tls.toml --dek-id config-2026-11
+[group: 'conbira']
+[working-directory: 'conbira']
+[positional-arguments]
+conbira-cli-config-set key file *options:
+    @key="$1"; file="$2"; shift 2; cargo run -p conbira --bin conbira-cli -- config set --key "$key" --file "$file" "$@"
+
+# TOML 설정 조회 (추가 옵션: --encrypted, --show-secret)
+# 예: just conbira-cli-config-get http
+# 예: just conbira-cli-config-get tls --encrypted --show-secret
+[group: 'conbira']
+[working-directory: 'conbira']
+[positional-arguments]
+conbira-cli-config-get key *options:
+    @key="$1"; shift; cargo run -p conbira --bin conbira-cli -- config get --key "$key" "$@"
+
 # 프런트엔드 의존성 설치
 [group: 'conbira-ui']
 [working-directory: 'conbira-ui']
