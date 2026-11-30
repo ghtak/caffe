@@ -11,6 +11,7 @@ pub struct Config {
     pub tls: Option<espr::tls::Base64Config>,
     pub jwt: espr::jwt::Config,
     pub ed25519: espr::jwt::ed25519::Base64Config,
+    pub kms: Option<espr::kms::Config>,
     pub argon2: espr::hash::argon2::Config,
     pub auth: crate::app::auth::Config,
     pub file_asset: crate::app::file_asset::config::Config,
@@ -46,6 +47,13 @@ mod tests {
                 "absent" => assert!(config.unwrap().tls.is_none()),
                 "present" => {
                     let config = config.unwrap();
+                    let kms = config.kms.as_ref().unwrap();
+                    assert_eq!(
+                        &*kms.keys,
+                        "test-kek-2026-01:AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE="
+                    );
+                    assert_eq!(kms.primary_kek_id, "test-kek-2026-01");
+                    assert!(!format!("{config:?}").contains(kms.keys.as_str()));
                     let keys = config.ed25519.load().unwrap();
                     assert_eq!(&*keys.private_key, b"private key");
                     assert_eq!(keys.public_key, b"public key");
@@ -78,6 +86,11 @@ mod tests {
                 command.env("CONBIRA_TLS__PRIVATE_KEY", "cHJpdmF0ZSBrZXk=");
                 command.env("CONBIRA_ED25519__PRIVATE_KEY", "cHJpdmF0ZSBrZXk=");
                 command.env("CONBIRA_ED25519__PUBLIC_KEY", "cHVibGljIGtleQ==");
+                command.env(
+                    "CONBIRA_KMS__KEYS",
+                    "test-kek-2026-01:AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=",
+                );
+                command.env("CONBIRA_KMS__PRIMARY_KEK_ID", "test-kek-2026-01");
             }
             // Configuration is loaded in a process with isolated environment
             // variables.

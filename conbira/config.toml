@@ -52,6 +52,11 @@ access_token_ttl_seconds = 900
 private_key = ""
 public_key = ""
 
+# Optional KMS: set CONBIRA_KMS__KEYS and CONBIRA_KMS__PRIMARY_KEK_ID.
+# [kms]
+# keys = ""
+# primary_kek_id = ""
+
 [file_asset]
 max_size_bytes = 52428800
 upload_url_ttl_secs = 600

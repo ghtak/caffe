@@ -23,6 +23,11 @@ pub(crate) struct CliOptions {
 
 #[derive(Subcommand)]
 pub(crate) enum Command {
+    /// Generate or add a key-encryption key.
+    Kek {
+        #[command(subcommand)]
+        command: KekCommand,
+    },
     /// Run SQL and registered code migrations.
     Migration {
         /// Directories containing SQL migrations.
@@ -40,6 +45,20 @@ pub(crate) enum Command {
         /// Assign existing roles by comma-separated codes (defaults to user).
         #[arg(long, value_delimiter = ',', default_value = "user")]
         role: Vec<String>,
+    },
+}
+
+#[derive(Subcommand)]
+pub(crate) enum KekCommand {
+    /// Generate an initial keyring.
+    Generate {
+        #[arg(long)]
+        id: String,
+    },
+    /// Add a key to the configured keyring without changing its primary.
+    Add {
+        #[arg(long)]
+        id: String,
     },
 }
 

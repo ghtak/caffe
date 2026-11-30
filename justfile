@@ -87,6 +87,20 @@ conbira-cli-generate-tls:
 conbira-cli-generate-ed25519:
     cargo run -p conbira --bin conbira-cli -- --generate-ed25519
 
+# 지정한 ID로 초기 KEK 생성
+[group: 'conbira']
+[working-directory: 'conbira']
+[positional-arguments]
+conbira-cli-kek-generate id:
+    @cargo run -p conbira --bin conbira-cli -- kek generate --id "$1"
+
+# 기존 키 목록에 KEK 추가
+[group: 'conbira']
+[working-directory: 'conbira']
+[positional-arguments]
+conbira-cli-kek-add id:
+    @cargo run -p conbira --bin conbira-cli -- kek add --id "$1"
+
 # 프런트엔드 의존성 설치
 [group: 'conbira-ui']
 [working-directory: 'conbira-ui']
