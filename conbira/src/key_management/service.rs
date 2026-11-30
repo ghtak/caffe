@@ -1,4 +1,4 @@
-use espr::kms::{KeyManagementService, PlainDek, WrappedDek};
+use espr::kms::{DataKeyProvider, PlainDek};
 use espr::sqlxdb::Handle;
 use sqlx::Postgres;
 
@@ -8,11 +8,11 @@ use crate::{Code, Error, Result};
 
 /// Persists wrapped DEKs and retrieves plaintext keys using the supplied KMS.
 pub struct DekService {
-    kms: KeyManagementService,
+    kms: Box<dyn DataKeyProvider>,
 }
 
 impl DekService {
-    pub fn new(kms: KeyManagementService) -> Self { Self { kms } }
+    pub fn new(kms: impl DataKeyProvider + 'static) -> Self { Self { kms: Box::new(kms) } }
 
     pub async fn create(
         &self,
@@ -26,8 +26,9 @@ impl DekService {
         let (plain, wrapped) = self
             .kms
             .generate()
+            .await
             .map_err_internal("Failed to generate DEK", crate::here!())?;
-        repository::insert(handle, id, &wrapped.to_string(), description).await?;
+        repository::insert(handle, id, &wrapped, description).await?;
         Ok(plain)
     }
 
@@ -39,12 +40,10 @@ impl DekService {
         let Some(stored) = repository::find(handle, id).await? else {
             return Ok(None);
         };
-        let wrapped: WrappedDek = stored
-            .parse()
-            .map_err_internal("Invalid stored DEK", crate::here!())?;
         let plain = self
             .kms
-            .decrypt_dek(&wrapped)
+            .decrypt(&stored)
+            .await
             .map_err_internal("Failed to decrypt DEK", crate::here!())?;
         Ok(Some(plain))
     }
@@ -55,14 +54,12 @@ impl DekService {
         let Some(stored) = repository::find(handle, id).await? else {
             return Ok(false);
         };
-        let wrapped: WrappedDek = stored
-            .parse()
-            .map_err_internal("Invalid stored DEK", crate::here!())?;
         let rewrapped = self
             .kms
-            .rewrap(&wrapped)
+            .rewrap(&stored)
+            .await
             .map_err_internal("Failed to rewrap DEK", crate::here!())?;
-        if !repository::replace(handle, id, &stored, &rewrapped.to_string()).await? {
+        if !repository::replace(handle, id, &stored, &rewrapped).await? {
             return Err(Error::new(Code::Busy, "DEK changed during rewrap").at(crate::here!()));
         }
         Ok(true)
@@ -74,7 +71,7 @@ mod tests {
     mod contract {
         use base64::Engine as _;
         use base64::engine::general_purpose::STANDARD;
-        use espr::kms::{Config, KeyManagementService};
+        use espr::kms::{Config, LocalDataKeyProvider};
 
         use super::super::DekService;
 
@@ -83,11 +80,11 @@ mod tests {
             crate::test_support::TestContext::run(2, |context| async move {
                 let old = STANDARD.encode([1; 32]);
                 let new = STANDARD.encode([2; 32]);
-                let initial = DekService::new(KeyManagementService::new(&Config::new(
+                let initial = DekService::new(LocalDataKeyProvider::new(&Config::new(
                     format!("test-kek-2026-01:{old}"),
                     "test-kek-2026-01",
                 ))?);
-                let rotated = DekService::new(KeyManagementService::new(&Config::new(
+                let rotated = DekService::new(LocalDataKeyProvider::new(&Config::new(
                     format!("test-kek-2026-01:{old},test-kek-2026-02:{new}"),
                     "test-kek-2026-02",
                 ))?);
@@ -137,7 +134,7 @@ mod tests {
         async fn missing_and_duplicate_ids_do_not_replace_existing_dek() -> anyhow::Result<()> {
             crate::test_support::TestContext::run(2, |context| async move {
                 let key = STANDARD.encode([1; 32]);
-                let service = DekService::new(KeyManagementService::new(&Config::new(
+                let service = DekService::new(LocalDataKeyProvider::new(&Config::new(
                     format!("test-kek-2026-01:{key}"),
                     "test-kek-2026-01",
                 ))?);
@@ -162,6 +159,64 @@ mod tests {
                         .unwrap()
                         .as_bytes(),
                     first.as_bytes()
+                );
+                Ok(())
+            })
+            .await
+        }
+
+        #[tokio::test]
+        async fn accepts_an_alternative_protector_with_its_own_storage_format() -> anyhow::Result<()>
+        {
+            struct TestProtector;
+
+            #[async_trait::async_trait]
+            impl espr::kms::DataKeyProvider for TestProtector {
+                async fn generate(&self) -> espr::Result<(espr::kms::PlainDek, String)> {
+                    Ok((
+                        zeroize::Zeroizing::new(vec![7; 32]).try_into().unwrap(),
+                        "test-wrapped".into(),
+                    ))
+                }
+
+                async fn decrypt(&self, wrapped: &str) -> espr::Result<espr::kms::PlainDek> {
+                    assert!(matches!(wrapped, "test-wrapped" | "test-rewrapped"));
+                    Ok(zeroize::Zeroizing::new(vec![7; 32]).try_into().unwrap())
+                }
+
+                async fn rewrap(&self, wrapped: &str) -> espr::Result<String> {
+                    assert_eq!(wrapped, "test-wrapped");
+                    Ok("test-rewrapped".into())
+                }
+            }
+
+            crate::test_support::TestContext::run(2, |context| async move {
+                let service = DekService::new(TestProtector);
+                let mut conn = context.db.conn().await?;
+                let mut handle = conn.handle();
+                service.create(&mut handle, "test-dek", None).await?;
+                assert_eq!(
+                    service
+                        .get(&mut handle, "test-dek")
+                        .await?
+                        .unwrap()
+                        .as_bytes(),
+                    &[7; 32]
+                );
+                assert!(service.rewrap(&mut handle, "test-dek").await?);
+                let stored: String = sqlx::query_scalar(
+                    "SELECT wrapped_dek FROM conbira_deks WHERE id = 'test-dek'",
+                )
+                .fetch_one(handle.conn())
+                .await?;
+                assert_eq!(stored, "test-rewrapped");
+                assert_eq!(
+                    service
+                        .get(&mut handle, "test-dek")
+                        .await?
+                        .unwrap()
+                        .as_bytes(),
+                    &[7; 32]
                 );
                 Ok(())
             })

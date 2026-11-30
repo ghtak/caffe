@@ -5,17 +5,18 @@ use zeroize::Zeroizing;
 
 use super::EncryptedPayload;
 
-/// A data-encryption key wrapped by a KEK.
+/// A data-encryption key wrapped by a locally configured KEK.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct WrappedDek(pub(super) EncryptedPayload);
+pub(super) struct LocalWrappedDek(pub(super) EncryptedPayload);
 
-impl WrappedDek {
-    pub fn as_payload(&self) -> &EncryptedPayload { &self.0 }
+impl LocalWrappedDek {
+    pub(super) fn as_payload(&self) -> &EncryptedPayload { &self.0 }
 
-    pub fn into_payload(self) -> EncryptedPayload { self.0 }
+    #[cfg(test)]
+    pub(super) fn into_payload(self) -> EncryptedPayload { self.0 }
 }
 
-impl TryFrom<EncryptedPayload> for WrappedDek {
+impl TryFrom<EncryptedPayload> for LocalWrappedDek {
     type Error = crate::Error;
 
     fn try_from(payload: EncryptedPayload) -> crate::Result<Self> {
@@ -28,7 +29,7 @@ impl TryFrom<EncryptedPayload> for WrappedDek {
     }
 }
 
-impl FromStr for WrappedDek {
+impl FromStr for LocalWrappedDek {
     type Err = crate::Error;
 
     fn from_str(input: &str) -> crate::Result<Self> {
@@ -36,7 +37,7 @@ impl FromStr for WrappedDek {
     }
 }
 
-impl fmt::Display for WrappedDek {
+impl fmt::Display for LocalWrappedDek {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result { self.0.fmt(f) }
 }
 
@@ -47,10 +48,38 @@ impl PlainDek {
     pub fn as_bytes(&self) -> &[u8] { &self.0 }
 }
 
+impl TryFrom<Zeroizing<Vec<u8>>> for PlainDek {
+    type Error = crate::Error;
+
+    fn try_from(value: Zeroizing<Vec<u8>>) -> crate::Result<Self> {
+        if value.len() != 32 {
+            return Err(crate::Error::InvalidParameter(
+                "DEK must be 32 bytes".into(),
+            ));
+        }
+        Ok(Self(value))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     mod contract {
-        use super::super::{EncryptedPayload, WrappedDek};
+        use super::super::{EncryptedPayload, LocalWrappedDek};
+
+        #[test]
+        fn plaintext_dek_requires_32_bytes() {
+            use zeroize::Zeroizing;
+
+            use super::super::PlainDek;
+
+            assert!(PlainDek::try_from(Zeroizing::new(vec![0; 31])).is_err());
+            assert_eq!(
+                PlainDek::try_from(Zeroizing::new(vec![1; 32]))
+                    .unwrap()
+                    .as_bytes(),
+                &[1; 32]
+            );
+        }
 
         #[test]
         fn wrapped_dek_rejects_payload_with_incorrect_ciphertext_length() {
@@ -59,10 +88,10 @@ mod tests {
 
             // An encrypted payload of the wrong size cannot represent a wrapped
             // DEK.
-            assert!(WrappedDek::try_from(payload).is_err());
+            assert!(LocalWrappedDek::try_from(payload).is_err());
             assert!(
                 "enc:test-kek-2026-01:bm9uY2U=:YQ=="
-                    .parse::<WrappedDek>()
+                    .parse::<LocalWrappedDek>()
                     .is_err()
             );
         }

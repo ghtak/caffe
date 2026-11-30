@@ -63,7 +63,7 @@ impl Fixture {
         std::fs::write(
             &source,
             format!(
-                "{source_text}\n[kms]\nkeys = {:?}\nprimary_kek_id = 'test-kek'\n",
+                "{source_text}\n[kms]\nprovider = 'local'\nkeys = {:?}\nprimary_kek_id = 'test-kek'\n",
                 keys
             ),
         )?;
@@ -186,7 +186,7 @@ async fn loads_required_settings_from_database_and_trace_from_bootstrap() -> any
         fixture.success(&["dek", "generate", "--id", "test-dek"])?;
         fixture.success(&["config", "apply", "--key", "http,ed25519", "--dek-id", "test-dek"])?;
         let local_only = fixture.dir.path().join("local.toml");
-        std::fs::write(&local_only, format!("[trace.console]\nfilter = 'trace'\n[database]\nurl = {:?}\nmax_connections = 2\n[kms]\nkeys = {:?}\nprimary_kek_id = 'test-kek'\n", fixture.url, fixture.keys))?;
+        std::fs::write(&local_only, format!("[trace.console]\nfilter = 'trace'\n[database]\nurl = {:?}\nmax_connections = 2\n[kms]\nprovider = 'local'\nkeys = {:?}\nprimary_kek_id = 'test-kek'\n", fixture.url, fixture.keys))?;
         let bootstrap = conbira::config::BootstrapConfig::load(&local_only, Some(&fixture.dir.path().join("absent.env")))?;
         let missing = bootstrap.clone().load_database().await.unwrap_err();
         assert!(format!("{missing:?}").contains("cache"));

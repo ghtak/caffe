@@ -12,7 +12,7 @@ use crate::option::{ConfigCommand, DekCommand};
 #[derive(serde::Deserialize)]
 struct Bootstrap {
     database: espr::sqlxdb::Config,
-    kms: espr::kms::Config,
+    kms: conbira::key_management::Config,
 }
 
 async fn connect(options: &conbira::option::Options) -> Result<(Database<Postgres>, DekService)> {
@@ -34,12 +34,11 @@ async fn connect(options: &conbira::option::Options) -> Result<(Database<Postgre
             "Failed to load database and KMS configuration",
             conbira::here!(),
         )?;
-    let kms = espr::kms::KeyManagementService::new(&bootstrap.kms)
-        .map_err_internal("Failed to initialize KMS", conbira::here!())?;
+    let deks = bootstrap.kms.create_service()?;
     let db = Database::new(&bootstrap.database)
         .await
         .map_err_internal("Failed to initialize database", conbira::here!())?;
-    Ok((db, DekService::new(kms)))
+    Ok((db, deks))
 }
 
 pub async fn dek(options: &conbira::option::Options, command: &DekCommand) -> Result<()> {

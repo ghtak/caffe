@@ -86,7 +86,7 @@ mod tests {
     mod contract {
         use base64::Engine as _;
         use base64::engine::general_purpose::STANDARD;
-        use espr::kms::{Config, KeyManagementService};
+        use espr::kms::{Config, LocalDataKeyProvider};
 
         use super::super::{ConfigService, Protection};
         use crate::key_management::DekService;
@@ -95,7 +95,7 @@ mod tests {
         async fn saves_and_reads_plain_and_encrypted_values() -> anyhow::Result<()> {
             crate::test_support::TestContext::run(2, |context| async move {
                 let key = STANDARD.encode([1; 32]);
-                let deks = DekService::new(KeyManagementService::new(&Config::new(
+                let deks = DekService::new(LocalDataKeyProvider::new(&Config::new(
                     format!("test-kek:{key}"),
                     "test-kek",
                 ))?);
@@ -147,7 +147,7 @@ mod tests {
         async fn rejects_ciphertext_copied_to_another_config_key() -> anyhow::Result<()> {
             crate::test_support::TestContext::run(2, |context| async move {
                 let key = STANDARD.encode([1; 32]);
-                let deks = DekService::new(KeyManagementService::new(&Config::new(format!("test-kek:{key}"), "test-kek"))?);
+                let deks = DekService::new(LocalDataKeyProvider::new(&Config::new(format!("test-kek:{key}"), "test-kek"))?);
                 let service = ConfigService::new(&deks);
                 let mut conn = context.db.conn().await?;
                 let mut handle = conn.handle();

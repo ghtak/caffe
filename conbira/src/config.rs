@@ -11,7 +11,7 @@ pub struct Config {
     pub tls: Option<espr::tls::Base64Config>,
     pub jwt: espr::jwt::Config,
     pub ed25519: espr::jwt::ed25519::Base64Config,
-    pub kms: espr::kms::Config,
+    pub kms: crate::key_management::Config,
     pub argon2: espr::hash::argon2::Config,
     pub auth: crate::app::auth::Config,
     pub file_asset: crate::app::file_asset::config::Config,
@@ -21,7 +21,7 @@ pub struct Config {
 pub struct BootstrapConfig {
     pub trace: espr::tracing::Config,
     pub database: espr::sqlxdb::Config,
-    pub kms: espr::kms::Config,
+    pub kms: crate::key_management::Config,
 }
 
 impl BootstrapConfig {
@@ -29,19 +29,16 @@ impl BootstrapConfig {
         load_env(env_file)?;
         let config: Self = espr::config::load(path, Some("CONBIRA"))
             .map_err_internal("Failed to load bootstrap configuration", crate::here!())?;
-        espr::kms::KeyManagementService::new(&config.kms)
-            .map_err_internal("Failed to initialize KMS", crate::here!())?;
+        config.kms.create_service()?;
         Ok(config)
     }
 
     /// Load required application components from the database.
     pub async fn load_database(self) -> crate::Result<Config> {
-        let kms = espr::kms::KeyManagementService::new(&self.kms)
-            .map_err_internal("Failed to initialize KMS", crate::here!())?;
+        let deks = self.kms.create_service()?;
         let db = espr::sqlxdb::Database::<sqlx::Postgres>::new(&self.database)
             .await
             .map_err_internal("Failed to initialize database", crate::here!())?;
-        let deks = crate::key_management::DekService::new(kms);
         let service = crate::app_config::ConfigService::new(&deks);
         let mut conn = db
             .conn()
@@ -107,8 +104,7 @@ impl Config {
         load_env(env_file)?;
         let config: Self = espr::config::load(path, Some("CONBIRA"))
             .map_err_internal("Failed to load configuration", crate::here!())?;
-        espr::kms::KeyManagementService::new(&config.kms)
-            .map_err_internal("Failed to initialize KMS", crate::here!())?;
+        config.kms.create_service()?;
         Ok(config)
     }
 }
@@ -126,7 +122,7 @@ mod tests {
                 "absent" => assert!(config.unwrap().tls.is_none()),
                 "present" => {
                     let config = config.unwrap();
-                    let kms = &config.kms;
+                    let crate::key_management::Config::Local(kms) = &config.kms;
                     assert_eq!(
                         &*kms.keys,
                         "test-kek-2026-01:AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE="
@@ -163,6 +159,7 @@ mod tests {
             }
             command.env(MARKER, mode);
             if mode != "missing_kms" {
+                command.env("CONBIRA_KMS__PROVIDER", "local");
                 command.env(
                     "CONBIRA_KMS__KEYS",
                     if mode == "invalid_kms" {

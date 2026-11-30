@@ -2,20 +2,20 @@ use ring::aead;
 use ring::rand::{SecureRandom, SystemRandom};
 use zeroize::Zeroizing;
 
-use super::{Config, EncryptedPayload, Keyring, PlainDek, WrappedDek};
+use super::{Config, DataKeyProvider, EncryptedPayload, Keyring, LocalWrappedDek, PlainDek};
 
 /// Generates and wraps data-encryption keys with AES-256-GCM.
-pub struct KeyManagementService {
+pub struct LocalDataKeyProvider {
     keyring: Keyring,
 }
 
-impl KeyManagementService {
+impl LocalDataKeyProvider {
     pub fn new(config: &Config) -> crate::Result<Self> {
         let keyring = Keyring::new(&config.keys, &config.primary_kek_id)?;
         Ok(Self { keyring })
     }
 
-    pub fn generate(&self) -> crate::Result<(PlainDek, WrappedDek)> {
+    pub(super) fn generate(&self) -> crate::Result<(PlainDek, LocalWrappedDek)> {
         let mut dek = Zeroizing::new(vec![0; 32]);
         SystemRandom::new()
             .fill(&mut dek)
@@ -24,7 +24,7 @@ impl KeyManagementService {
         Ok((PlainDek(dek), wrapped))
     }
 
-    pub fn decrypt_dek(&self, wrapped: &WrappedDek) -> crate::Result<PlainDek> {
+    pub(super) fn decrypt_dek(&self, wrapped: &LocalWrappedDek) -> crate::Result<PlainDek> {
         let wrapped = wrapped.as_payload();
         let key = self.keyring.get(&wrapped.key_id)?;
         let key = aead::UnboundKey::new(&aead::AES_256_GCM, key)
@@ -54,7 +54,7 @@ impl KeyManagementService {
         Ok(PlainDek(plaintext))
     }
 
-    pub fn rewrap(&self, wrapped: &WrappedDek) -> crate::Result<WrappedDek> {
+    pub(super) fn rewrap(&self, wrapped: &LocalWrappedDek) -> crate::Result<LocalWrappedDek> {
         let dek = self.decrypt_dek(wrapped)?;
         if wrapped.as_payload().key_id == self.keyring.primary()?.0 {
             return Ok(wrapped.clone());
@@ -62,7 +62,7 @@ impl KeyManagementService {
         self.wrap(dek.as_bytes())
     }
 
-    fn wrap(&self, dek: &[u8]) -> crate::Result<WrappedDek> {
+    fn wrap(&self, dek: &[u8]) -> crate::Result<LocalWrappedDek> {
         let (id, key) = self.keyring.primary()?;
         let key = aead::UnboundKey::new(&aead::AES_256_GCM, key)
             .map_err(|_| crate::Error::InvalidParameter("invalid KEK".into()))?;
@@ -82,13 +82,33 @@ impl KeyManagementService {
     }
 }
 
+#[async_trait::async_trait]
+impl DataKeyProvider for LocalDataKeyProvider {
+    async fn generate(&self) -> crate::Result<(PlainDek, String)> {
+        let (plain, wrapped) = LocalDataKeyProvider::generate(self)?;
+        Ok((plain, wrapped.to_string()))
+    }
+
+    async fn decrypt(&self, wrapped: &str) -> crate::Result<PlainDek> {
+        let wrapped: LocalWrappedDek = wrapped.parse()?;
+        self.decrypt_dek(&wrapped)
+    }
+
+    async fn rewrap(&self, wrapped: &str) -> crate::Result<String> {
+        let wrapped: LocalWrappedDek = wrapped.parse()?;
+        Ok(LocalDataKeyProvider::rewrap(self, &wrapped)?.to_string())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     mod contract {
         use base64::Engine;
         use base64::engine::general_purpose::STANDARD;
 
-        use super::super::super::{Config, EncryptedPayload, KeyManagementService, WrappedDek};
+        use super::super::super::{
+            Config, EncryptedPayload, LocalDataKeyProvider, LocalWrappedDek,
+        };
 
         #[test]
         fn constructs_service_from_deserialized_config() {
@@ -98,7 +118,7 @@ mod tests {
                 "primary_kek_id": "test-kek-2026-01"
             }))
             .unwrap();
-            let service = KeyManagementService::new(&config).unwrap();
+            let service = LocalDataKeyProvider::new(&config).unwrap();
 
             // Configuration selects the KEK used to wrap a newly generated DEK.
             assert_eq!(
@@ -113,19 +133,19 @@ mod tests {
             let config = Config::new(format!("test-kek-2026-01:{key}"), "test-kek-2026-02");
 
             // A missing primary key prevents service construction.
-            assert!(KeyManagementService::new(&config).is_err());
+            assert!(LocalDataKeyProvider::new(&config).is_err());
         }
 
         #[test]
         fn generate_and_decrypt_round_trip_through_serialized_wrapped_dek() {
             let key = STANDARD.encode([1; 32]);
-            let service = KeyManagementService::new(&Config::new(
+            let service = LocalDataKeyProvider::new(&Config::new(
                 format!("test-kek-2026-01:{key}"),
                 "test-kek-2026-01",
             ))
             .unwrap();
             let (dek, wrapped) = service.generate().unwrap();
-            let parsed: WrappedDek = wrapped.to_string().parse().unwrap();
+            let parsed: LocalWrappedDek = wrapped.to_string().parse().unwrap();
 
             // A stored wrapped DEK recovers the generated key.
             assert_eq!(dek.as_bytes().len(), 32);
@@ -139,13 +159,13 @@ mod tests {
         fn rewrap_uses_primary_key_without_changing_dek() {
             let old = STANDARD.encode([1; 32]);
             let new = STANDARD.encode([2; 32]);
-            let original = KeyManagementService::new(&Config::new(
+            let original = LocalDataKeyProvider::new(&Config::new(
                 format!("test-kek-2026-01:{old}"),
                 "test-kek-2026-01",
             ))
             .unwrap();
             let (dek, wrapped) = original.generate().unwrap();
-            let rotated = KeyManagementService::new(&Config::new(
+            let rotated = LocalDataKeyProvider::new(&Config::new(
                 format!("test-kek-2026-01:{old},test-kek-2026-02:{new}"),
                 "test-kek-2026-02",
             ))
@@ -163,7 +183,7 @@ mod tests {
         #[test]
         fn decrypt_rejects_tampered_ciphertext() {
             let key = STANDARD.encode([1; 32]);
-            let service = KeyManagementService::new(&Config::new(
+            let service = LocalDataKeyProvider::new(&Config::new(
                 format!("test-kek-2026-01:{key}"),
                 "test-kek-2026-01",
             ))
@@ -171,7 +191,7 @@ mod tests {
             let (_, wrapped) = service.generate().unwrap();
             let mut payload = wrapped.into_payload();
             payload.ciphertext[0] ^= 1;
-            let wrapped = WrappedDek::try_from(payload).unwrap();
+            let wrapped = LocalWrappedDek::try_from(payload).unwrap();
 
             // Modified ciphertext cannot be authenticated.
             assert!(service.decrypt_dek(&wrapped).is_err());
@@ -181,7 +201,7 @@ mod tests {
         #[test]
         fn rewrap_preserves_authenticated_payload_already_using_primary() {
             let key = STANDARD.encode([1; 32]);
-            let service = KeyManagementService::new(&Config::new(
+            let service = LocalDataKeyProvider::new(&Config::new(
                 format!("test-kek-2026-01:{key}"),
                 "test-kek-2026-01",
             ))
@@ -197,7 +217,7 @@ mod tests {
         #[test]
         fn decrypt_rejects_authenticated_dek_with_wrong_length() {
             let key = STANDARD.encode([1; 32]);
-            let service = KeyManagementService::new(&Config::new(
+            let service = LocalDataKeyProvider::new(&Config::new(
                 format!("test-kek-2026-01:{key}"),
                 "test-kek-2026-01",
             ))
@@ -211,7 +231,7 @@ mod tests {
                     &mut ciphertext,
                 )
                 .unwrap();
-            let wrapped = WrappedDek(
+            let wrapped = LocalWrappedDek(
                 EncryptedPayload::new("test-kek-2026-01", vec![0; 12], ciphertext).unwrap(),
             );
 

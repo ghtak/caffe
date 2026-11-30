@@ -8,6 +8,7 @@ directory = "var/log"
 filename_prefix = "conbira"
 
 [kms]
+provider = "local"
 # CONBIRA_KMS__KEYS
 keys = ""
 # CONBIRA_KMS__PRIMARY_KEK_ID

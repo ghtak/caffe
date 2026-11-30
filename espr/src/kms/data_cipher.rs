@@ -76,12 +76,12 @@ mod tests {
         use base64::Engine;
         use base64::engine::general_purpose::STANDARD;
 
-        use super::super::super::{Config, DataCipher, KeyManagementService};
+        use super::super::super::{Config, DataCipher, LocalDataKeyProvider};
 
         #[test]
         fn data_cipher_rejects_wrong_context_id_and_modified_ciphertext() {
             let key = STANDARD.encode([1; 32]);
-            let service = KeyManagementService::new(&Config::new(
+            let service = LocalDataKeyProvider::new(&Config::new(
                 format!("test-kek-2026-01:{key}"),
                 "test-kek-2026-01",
             ))
