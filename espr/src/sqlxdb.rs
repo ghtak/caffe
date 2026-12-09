@@ -1,3 +1,5 @@
+pub mod tx;
+
 use serde::Deserialize;
 use sqlx::{Acquire, Connection as _};
 
@@ -64,6 +66,14 @@ pub struct Tx<'c, DB: sqlx::Database> {
 
 pub struct Handle<'c, DB: sqlx::Database> {
     inner: &'c mut DB::Connection,
+}
+
+impl<DB: sqlx::Database> AsRef<DB::Connection> for Tx<'_, DB> {
+    fn as_ref(&self) -> &DB::Connection { &self.inner }
+}
+
+impl<DB: sqlx::Database> AsMut<DB::Connection> for Tx<'_, DB> {
+    fn as_mut(&mut self) -> &mut DB::Connection { &mut self.inner }
 }
 
 impl<DB: sqlx::Database> Conn<DB> {
