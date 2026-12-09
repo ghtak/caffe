@@ -1,9 +1,13 @@
+#[cfg(test)]
+extern crate self as espr;
+
 pub mod config;
 mod error;
 pub mod tls;
 pub mod tracing;
 pub use error::*;
 pub mod cache;
+pub mod db;
 pub mod hash;
 pub mod http;
 pub mod jwt;
