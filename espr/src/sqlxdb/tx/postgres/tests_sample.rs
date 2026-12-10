@@ -8,7 +8,7 @@ use std::future::Future;
 
 use sqlx::Postgres;
 
-use super::{DatabaseTxExt, TxManager};
+use super::{DatabaseTxExt, TxContext};
 use crate::{Result, sqlxdb};
 
 mod repository {
@@ -22,7 +22,7 @@ mod repository {
 
     impl ItemRepository for PgItemRepository {
         async fn insert(&self, id: i32) -> Result<()> {
-            let mut conn = TxManager::conn().await?;
+            let mut conn = TxContext::conn().await?;
             insert_with_handle(&mut conn.handle(), id).await
         }
     }
@@ -121,7 +121,7 @@ mod contract {
         // Both repository calls participate in the controller's transaction.
         assert_eq!(rows(&db).await?, vec![1, 2]);
         // Check scope cleanup only; do not use try_conn as a database fallback.
-        assert!(TxManager::try_conn().await?.is_none());
+        assert!(TxContext::try_conn().await?.is_none());
         Ok(())
     }
 
@@ -141,7 +141,7 @@ mod contract {
         assert!(matches!(result, Err(Error::DatabaseError(_))));
         assert!(rows(&db).await?.is_empty());
         // Check scope cleanup only; do not use try_conn as a database fallback.
-        assert!(TxManager::try_conn().await?.is_none());
+        assert!(TxContext::try_conn().await?.is_none());
         Ok(())
     }
 }

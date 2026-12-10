@@ -26,8 +26,9 @@ static SAVEPOINT_SEQ: AtomicU64 = AtomicU64::new(1);
 pub trait DatabaseTxExt {
     /// 새 최상위 Tx를 생성하고 성공 시 커밋, 실패 시 롤백합니다.
     /// 기본 이름은 `default`이며 본문의 오류 타입을 유지합니다.
-    /// 기존 컨텍스트에 참여하지 않습니다. savepoint는 [`TxManager::begin`]을
-    /// 사용하세요. 같은 DB의 Tx 안에서 재호출하면 추가 풀 연결이 필요합니다.
+    /// 기존 컨텍스트에 참여하지 않습니다. savepoint는 [`Savepoint::run`] 또는
+    /// [`Savepoint::begin`]을 사용하세요. 같은 DB의 Tx 안에서 재호출하면
+    /// 추가 풀 연결이 필요합니다.
     fn with_tx<F, T, E>(&self, fut: F) -> impl Future<Output = std::result::Result<T, E>> + Send
     where
         F: Future<Output = std::result::Result<T, E>> + Send,
@@ -42,7 +43,7 @@ impl DatabaseTxExt for sqlxdb::Database<Postgres> {
         T: Send,
         E: From<Error> + Send,
     {
-        TxManager::single_scope(self.tx().await?).with_tx(fut).await
+        TxScope::with_default(self.tx().await?).run(fut).await
     }
 }
 
@@ -83,24 +84,10 @@ tokio::task_local! {
     static TX_SLOTS: Arc<SlotMap>;
 }
 
-pub struct TxManager;
+/// Access to connections in the current task-local transaction scope.
+pub struct TxContext;
 
-impl TxManager {
-    pub fn scope() -> TxScope {
-        TxScope {
-            slots: HashMap::new(),
-        }
-    }
-
-    pub fn single_scope(tx: sqlxdb::Tx<'static, Postgres>) -> TxScope {
-        let mut slots = HashMap::new();
-        slots.insert(
-            DEFAULT_TX.to_string(),
-            TxSlot::new(DEFAULT_TX.to_string(), tx),
-        );
-        TxScope { slots }
-    }
-
+impl TxContext {
     pub async fn conn() -> Result<TxConn> { Self::conn_for(DEFAULT_TX).await }
 
     /// Borrow only for the duration of a repository call; return before scope
@@ -151,41 +138,6 @@ impl TxManager {
         Ok(Some(TxConn { guard }))
     }
 
-    pub async fn begin() -> Result<TxGuard> { Self::begin_for(DEFAULT_TX).await }
-
-    /// Start a savepoint. SQL errors, cancellation during SQL and unfinished
-    /// Drop poison the root transaction. Validation failures leave it
-    /// unchanged.
-    pub async fn begin_for(name: &str) -> Result<TxGuard> {
-        let slot = Self::get_active_slot(name)?;
-        let mut inner = slot.inner.try_lock().map_err(|_| {
-            Error::InvalidState(format!("Transaction '{name}' is already borrowed").into())
-        })?;
-        if slot.scope_ended.load(Ordering::Acquire) || slot.rollback_only.load(Ordering::Acquire) {
-            return Err(Error::InvalidState(
-                format!("Transaction '{name}' is closed or rollback-only").into(),
-            ));
-        }
-        let tx = inner
-            .tx
-            .as_mut()
-            .ok_or_else(|| Error::InvalidState(format!("Transaction '{name}' is closed").into()))?;
-        let id = SAVEPOINT_SEQ.fetch_add(1, Ordering::Relaxed);
-        // Arm immediately before SQL: cancellation may leave a savepoint on the
-        // server.
-        let guard = TxGuard {
-            slot: slot.clone(),
-            id,
-            finished: false,
-        };
-        let sql_name = format!("espr_sp_{id}");
-        sqlx::query(sqlx::AssertSqlSafe(format!("SAVEPOINT {sql_name}")))
-            .execute(tx.as_mut())
-            .await?;
-        inner.savepoints.push(SavepointEntry { id, sql_name });
-        Ok(guard)
-    }
-
     fn get_active_slot(name: &str) -> Result<Arc<TxSlot>> {
         let slots = TX_SLOTS
             .try_with(Arc::clone)
@@ -203,21 +155,40 @@ impl TxManager {
     }
 }
 
+/// Registered transactions and their execution and completion policy.
+#[derive(Default)]
 pub struct TxScope {
     slots: SlotMap,
 }
 
 impl TxScope {
+    /// Create an empty transaction scope.
+    pub fn new() -> Self {
+        Self {
+            slots: HashMap::new(),
+        }
+    }
+
+    /// Register a transaction under the default name.
+    pub fn with_default(tx: sqlxdb::Tx<'static, Postgres>) -> Self {
+        let mut slots = HashMap::new();
+        slots.insert(
+            DEFAULT_TX.to_string(),
+            TxSlot::new(DEFAULT_TX.to_string(), tx),
+        );
+        Self { slots }
+    }
+
     /// 본문 성공 시 전체 커밋, 본문·커밋 실패 시 남은 Tx의 롤백을 시도합니다.
     /// 롤백 실패는 로그에 남기고 원래 오류를 반환합니다.
-    /// 여러 DB의 커밋은 원자적이지 않으며, 취소·패닉은 run의 안전망을
-    /// 사용합니다.
-    pub async fn with_tx<F, T, E>(self, fut: F) -> std::result::Result<T, E>
+    /// 여러 DB의 커밋은 원자적이지 않으며, 취소·패닉은 run_with_handle의
+    /// 안전망을 사용합니다.
+    pub async fn run<F, T, E>(self, fut: F) -> std::result::Result<T, E>
     where
         F: Future<Output = std::result::Result<T, E>>,
         E: From<Error>,
     {
-        let (result, mut handle) = self.run(fut).await;
+        let (result, mut handle) = self.run_with_handle(fut).await;
         let result = match result {
             Ok(value) => match handle.commit_all().await {
                 Ok(()) => Ok(value),
@@ -255,7 +226,7 @@ impl TxScope {
     /// Return the body result and explicit completion handle. No automatic
     /// commit. Cancellation/panic closes all slots and marks them
     /// rollback-only.
-    pub async fn run<F: Future>(self, fut: F) -> (F::Output, TxHandle) {
+    pub async fn run_with_handle<F: Future>(self, fut: F) -> (F::Output, TxHandle) {
         struct ScopeExitGuard {
             slots: Arc<SlotMap>,
             completed: bool,
@@ -317,14 +288,94 @@ impl DerefMut for TxConn {
     }
 }
 
-pub struct TxGuard {
+/// A savepoint in the current scope; completion does not commit the root
+/// transaction.
+#[must_use = "Savepoint must be explicitly released or rolled back, otherwise the parent transaction becomes rollback-only"]
+pub struct Savepoint {
     slot: Arc<TxSlot>,
     id: u64,
     finished: bool,
 }
 
-impl TxGuard {
-    pub async fn commit(self) -> Result<()> { self.finish(false).await }
+impl Savepoint {
+    /// `default` 트랜잭션의 세이브포인트에서 실행합니다. [`Self::run_for`]
+    /// 참고.
+    pub async fn run<F, T, E>(fut: F) -> std::result::Result<T, E>
+    where
+        F: Future<Output = std::result::Result<T, E>>,
+        E: From<Error>,
+    {
+        Self::run_for(DEFAULT_TX, fut).await
+    }
+
+    /// 활성 `name` 트랜잭션에서 실행하며 기본 연결 이름은 바꾸지 않습니다.
+    /// 성공 시 세이브포인트 해제, 실패 시 롤백 후 본문 오류를 반환합니다.
+    /// 최종 커밋은 바깥 트랜잭션이 담당합니다. 종료 실패·미완료 취소·패닉은
+    /// 루트를 rollback-only로 만듭니다. 연결은 호출 전과 본문 종료 전에
+    /// 반환하세요.
+    pub async fn run_for<F, T, E>(name: &str, fut: F) -> std::result::Result<T, E>
+    where
+        F: Future<Output = std::result::Result<T, E>>,
+        E: From<Error>,
+    {
+        let savepoint = Self::begin_for(name).await.map_err(E::from)?;
+        match fut.await {
+            Ok(value) => {
+                savepoint.release().await.map_err(E::from)?;
+                Ok(value)
+            }
+            Err(error) => {
+                if let Err(rb_err) = savepoint.rollback().await {
+                    tracing::error!(
+                        tx = %name,
+                        error = ?rb_err,
+                        "Savepoint rollback failed after nested scope error"
+                    );
+                }
+                Err(error)
+            }
+        }
+    }
+
+    pub async fn begin() -> Result<Self> { Self::begin_for(DEFAULT_TX).await }
+
+    /// Start a savepoint. SQL errors, cancellation during SQL and unfinished
+    /// Drop poison the root transaction. Validation failures leave it
+    /// unchanged.
+    pub async fn begin_for(name: &str) -> Result<Self> {
+        let slot = TxContext::get_active_slot(name)?;
+        let mut inner = slot.inner.try_lock().map_err(|_| {
+            Error::InvalidState(format!("Transaction '{name}' is already borrowed").into())
+        })?;
+        if slot.scope_ended.load(Ordering::Acquire) || slot.rollback_only.load(Ordering::Acquire) {
+            return Err(Error::InvalidState(
+                format!("Transaction '{name}' is closed or rollback-only").into(),
+            ));
+        }
+        let tx = inner
+            .tx
+            .as_mut()
+            .ok_or_else(|| Error::InvalidState(format!("Transaction '{name}' is closed").into()))?;
+        let id = SAVEPOINT_SEQ.fetch_add(1, Ordering::Relaxed);
+        // Arm immediately before SQL: cancellation may leave a savepoint on the
+        // server.
+        let savepoint = Savepoint {
+            slot: slot.clone(),
+            id,
+            finished: false,
+        };
+        let sql_name = format!("espr_sp_{id}");
+        sqlx::query(sqlx::AssertSqlSafe(format!("SAVEPOINT {sql_name}")))
+            .execute(tx.as_mut())
+            .await?;
+        inner.savepoints.push(SavepointEntry { id, sql_name });
+        Ok(savepoint)
+    }
+
+    /// Release this savepoint; the outer transaction still owns the final
+    /// commit.
+    pub async fn release(self) -> Result<()> { self.finish(false).await }
+    /// Roll back this savepoint and release it.
     pub async fn rollback(self) -> Result<()> { self.finish(true).await }
 
     async fn finish(mut self, rollback: bool) -> Result<()> {
@@ -369,7 +420,7 @@ impl TxGuard {
     }
 }
 
-impl Drop for TxGuard {
+impl Drop for Savepoint {
     fn drop(&mut self) {
         if !self.finished
             && !self.slot.rollback_only.swap(true, Ordering::AcqRel)
@@ -378,12 +429,13 @@ impl Drop for TxGuard {
             tracing::warn!(
                 tx = %self.slot.name,
                 savepoint_id = self.id,
-                "Unfinished savepoint guard dropped; transaction marked rollback-only"
+                "Unfinished savepoint dropped; transaction marked rollback-only"
             );
         }
     }
 }
 
+/// Explicit completion authority returned by [`TxScope::run_with_handle`].
 pub struct TxHandle {
     slots: Arc<SlotMap>,
 }
