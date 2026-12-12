@@ -1,3 +1,4 @@
+use conbira::app::db::TxExt as _;
 use conbira::app_config::{ConfigService, Protection};
 use conbira::config::component::Component;
 use conbira::error::ResultExt as _;
@@ -70,7 +71,11 @@ pub async fn config(options: &conbira::option::Options, command: &ConfigCommand)
                         .separator("__"),
                 )
                 .build()
-                .map_err_invalid_request("Failed to load configuration", conbira::here!())?;
+                .map_err_code(
+                    Code::InvalidRequest,
+                    "Failed to load configuration",
+                    conbira::here!(),
+                )?;
             let selected = if *all {
                 Component::ALL.to_vec()
             } else {
@@ -85,7 +90,8 @@ pub async fn config(options: &conbira::option::Options, command: &ConfigCommand)
                     Err(config::ConfigError::NotFound(_)) if *all && !component.is_required() => {
                         continue;
                     }
-                    result => result.map_err_invalid_request(
+                    result => result.map_err_code(
+                        Code::InvalidRequest,
                         format!("Missing or invalid component configuration: {name}"),
                         conbira::here!(),
                     )?,
@@ -119,9 +125,7 @@ pub async fn config(options: &conbira::option::Options, command: &ConfigCommand)
                     .save(&mut tx.handle(), name, value, protection)
                     .await?;
             }
-            tx.commit()
-                .await
-                .map_err_internal("Failed to commit configuration", conbira::here!())?;
+            tx.commit_here(conbira::here!()).await?;
             for (name, _, _) in values {
                 println!("Applied configuration: {name}");
             }

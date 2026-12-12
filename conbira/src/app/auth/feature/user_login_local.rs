@@ -1,11 +1,10 @@
 use std::sync::Arc;
 
-use crate::app::DatabaseExt;
 use crate::app::auth::repository::identity;
 use crate::app::auth::service::login_tokens::{self, LoginTokens};
 use crate::app::auth::service::password_hash::PasswordHashService;
 use crate::app::auth::service::refresh_token::RefreshTokenService;
-use crate::app::container::db::Database;
+use crate::app::db::{Database, DatabaseExt};
 
 pub struct Command {
     pub email: String,
@@ -47,7 +46,7 @@ impl UseCase {
         let email = command.email.trim().to_ascii_lowercase();
 
         let identity = {
-            let mut connection = self.db.acquire_conn(crate::here!()).await?;
+            let mut connection = self.db.conn_here(crate::here!()).await?;
             identity::find_local_by_email(&mut connection.handle(), &email).await?
         };
 
@@ -147,7 +146,7 @@ mod tests {
     }
     use crate::app::auth::feature::user_create_local;
     use crate::app::auth::{self};
-    use crate::app::container::db::Database;
+    use crate::app::db::Database;
 
     struct LoginFixture {
         db: Arc<Database>,

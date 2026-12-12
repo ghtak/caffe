@@ -1,5 +1,5 @@
 use crate::Result;
-use crate::app::container::db::Handle;
+use crate::app::db::Handle;
 use crate::app::rbac::entity::Permission;
 use crate::error::ResultExt as _;
 

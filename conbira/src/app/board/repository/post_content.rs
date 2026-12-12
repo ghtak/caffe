@@ -1,4 +1,4 @@
-use crate::app::container::db::Handle;
+use crate::app::db::Handle;
 use crate::error::ResultExt as _;
 
 pub async fn insert(handle: &mut Handle<'_>, post_id: i64, content: &str) -> crate::Result<()> {

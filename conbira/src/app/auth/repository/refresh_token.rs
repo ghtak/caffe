@@ -1,5 +1,5 @@
 use crate::app::auth::entity::RefreshToken;
-use crate::app::container::db::Handle;
+use crate::app::db::Handle;
 use crate::error::ResultExt as _;
 
 #[derive(sqlx::FromRow)]

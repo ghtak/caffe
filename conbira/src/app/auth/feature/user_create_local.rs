@@ -1,12 +1,10 @@
 use std::sync::Arc;
 
-use crate::app::DatabaseExt as _;
 use crate::app::auth::entity::{Provider, UserInfo};
 use crate::app::auth::repository::{identity, user};
 use crate::app::auth::service::password_hash::PasswordHashService;
-use crate::app::container::db::Database;
+use crate::app::db::{Database, DatabaseExt as _, TxExt as _};
 use crate::app::rbac::repository::{role, user_role};
-use crate::error::ResultExt as _;
 
 pub struct Command {
     pub nickname: String,
@@ -35,7 +33,7 @@ impl UseCase {
         let email = command.email.trim().to_ascii_lowercase();
         let password_hash = self.password_hasher.hash(command.password).await?;
 
-        let mut tx = self.db.begin_tx(crate::here!()).await?;
+        let mut tx = self.db.tx_here(crate::here!()).await?;
         let mut handle = tx.handle();
         let user = user::insert(
             &mut handle,
@@ -57,9 +55,7 @@ impl UseCase {
         )
         .await?;
         assign_roles(&mut handle, user.id, &command.role_codes).await?;
-        tx.commit()
-            .await
-            .map_err_internal("Failed to commit user creation", crate::here!())?;
+        tx.commit_here(crate::here!()).await?;
 
         Ok(UserInfo {
             id: user.id,
@@ -159,7 +155,7 @@ mod tests {
         use super::super::{Command, UseCase};
         use crate::app::auth::entity::{Provider, UserStatus};
         use crate::app::auth::repository::identity;
-        use crate::app::container::db::Database;
+        use crate::app::db::Database;
 
         #[test]
         fn rejects_empty_required_fields() {

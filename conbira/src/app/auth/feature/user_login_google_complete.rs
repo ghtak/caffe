@@ -1,13 +1,12 @@
 use std::sync::Arc;
 
 use super::user_login_google::state_key;
-use crate::app::DatabaseExt as _;
 use crate::app::auth::entity::{Provider, UserStatus};
 use crate::app::auth::repository::{identity, user};
 use crate::app::auth::service::google_oidc::GoogleOidcService;
 use crate::app::auth::service::login_tokens::{self, LoginTokens};
+use crate::app::db::{DatabaseExt as _, TxExt as _};
 use crate::app::rbac::repository::{role, user_role};
-use crate::error::ResultExt as _;
 use crate::{Code, Error};
 
 pub struct Command {
@@ -61,7 +60,7 @@ impl UseCase {
             })?;
         let login = serde_json::from_str(&value).expect("valid cached Google login state");
         let profile = oidc.complete_login(code, state, login).await?;
-        let mut tx = self.db.begin_tx(crate::here!()).await?;
+        let mut tx = self.db.tx_here(crate::here!()).await?;
         let mut handle = tx.handle();
         identity::lock_subject(&mut handle, &profile.subject).await?;
         let identity = match identity::find_by_provider_subject(
@@ -105,9 +104,7 @@ impl UseCase {
                 identity
             }
         };
-        tx.commit()
-            .await
-            .map_err_internal("Failed to commit Google login", crate::here!())?;
+        tx.commit_here(crate::here!()).await?;
         login_tokens::issue(&self.db, &self.jwt, &self.refresh, identity.user_id).await
     }
 }

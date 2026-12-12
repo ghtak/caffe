@@ -1,9 +1,8 @@
 use std::sync::Arc;
 
-use crate::app::DatabaseExt as _;
 use crate::app::auth::entity::UserStatus;
 use crate::app::auth::repository::user;
-use crate::app::container::db::Database;
+use crate::app::db::{Database, DatabaseExt as _};
 use crate::app::utils::trim_nonempty;
 
 pub struct Query {
@@ -28,7 +27,7 @@ impl UseCase {
     pub fn new(db: Arc<Database>) -> Self { Self { db } }
 
     pub async fn execute(&self, query: Query) -> crate::Result<Output> {
-        let mut connection = self.db.acquire_conn(crate::here!()).await?;
+        let mut connection = self.db.conn_here(crate::here!()).await?;
         let mut items = user::search(
             &mut connection.handle(),
             &user::Criteria {

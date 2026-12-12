@@ -1,7 +1,6 @@
 use std::sync::Arc;
 
-use crate::app::DatabaseExt as _;
-use crate::app::db::Database;
+use crate::app::db::{Database, DatabaseExt as _};
 use crate::app::file_asset::repository::{self, FileAssetSummary};
 use crate::{Code, Error};
 pub struct Query {
@@ -24,7 +23,7 @@ impl UseCase {
                 Error::new(Code::InvalidRequest, "Invalid page or page size").at(crate::here!()),
             );
         }
-        let mut conn = self.db.acquire_conn(crate::here!()).await?;
+        let mut conn = self.db.conn_here(crate::here!()).await?;
         let mut items = repository::list(
             &mut conn.handle(),
             i64::from(query.page_size) + 1,

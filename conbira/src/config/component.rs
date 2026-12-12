@@ -53,8 +53,11 @@ impl Component {
 
     pub fn validate(self, value: &str) -> Result<()> {
         fn parse<T: serde::de::DeserializeOwned>(value: &str) -> Result<T> {
-            espr::config::load_str(value, config::FileFormat::Toml, None)
-                .map_err_invalid_request("Invalid component TOML configuration", crate::here!())
+            espr::config::load_str(value, config::FileFormat::Toml, None).map_err_code(
+                Code::InvalidRequest,
+                "Invalid component TOML configuration",
+                crate::here!(),
+            )
         }
         match self {
             Self::Http => {

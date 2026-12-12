@@ -5,7 +5,7 @@ use sha2::{Digest as _, Sha256};
 
 use crate::app::auth::entity::RefreshToken;
 use crate::app::auth::repository::refresh_token;
-use crate::app::container::db::Handle;
+use crate::app::db::Handle;
 use crate::error::ResultExt as _;
 
 #[derive(Debug, Clone, serde::Deserialize)]

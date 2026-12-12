@@ -1,6 +1,6 @@
 use crate::Result;
 use crate::app::auth::entity::{Identity, Provider};
-use crate::app::container::db::Handle;
+use crate::app::db::Handle;
 use crate::error::ResultExt as _;
 
 pub struct NewIdentity {

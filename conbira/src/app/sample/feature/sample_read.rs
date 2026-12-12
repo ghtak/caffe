@@ -1,7 +1,6 @@
 use std::sync::Arc;
 
-use crate::app::DatabaseExt as _;
-use crate::app::container::db::Database;
+use crate::app::db::{Database, DatabaseExt as _};
 use crate::app::sample::entity::Sample;
 use crate::app::sample::repository;
 use crate::{Code, Error};
@@ -13,7 +12,7 @@ pub struct UseCase {
 impl UseCase {
     pub fn new(db: Arc<Database>) -> Self { Self { db } }
     pub async fn execute(&self, id: i64) -> crate::Result<Sample> {
-        let mut connection = self.db.acquire_conn(crate::here!()).await?;
+        let mut connection = self.db.conn_here(crate::here!()).await?;
         repository::find_by_id(&mut connection.handle(), id)
             .await?
             .ok_or_else(|| Error::new(Code::NotFound, "Sample not found").at(crate::here!()))

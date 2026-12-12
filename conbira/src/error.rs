@@ -81,12 +81,14 @@ impl From<std::convert::Infallible> for Error {
 pub type Result<T> = std::result::Result<T, Error>;
 
 pub trait ResultExt<T> {
-    fn map_err_internal(
+    fn map_err_code(
         self,
+        code: Code,
         message: impl Into<Cow<'static, str>>,
         at: &'static str,
     ) -> crate::Result<T>;
-    fn map_err_invalid_request(
+
+    fn map_err_internal(
         self,
         message: impl Into<Cow<'static, str>>,
         at: &'static str,
@@ -97,23 +99,20 @@ impl<T, E> ResultExt<T> for std::result::Result<T, E>
 where
     E: Into<anyhow::Error>,
 {
+    fn map_err_code(
+        self,
+        code: Code,
+        message: impl Into<Cow<'static, str>>,
+        at: &'static str,
+    ) -> crate::Result<T> {
+        self.map_err(|error| Error::new(code, message.into()).at(at).cause(error))
+    }
+
     fn map_err_internal(
         self,
         message: impl Into<Cow<'static, str>>,
         at: &'static str,
     ) -> crate::Result<T> {
-        self.map_err(|error| Error::internal(message.into()).at(at).cause(error))
-    }
-
-    fn map_err_invalid_request(
-        self,
-        message: impl Into<Cow<'static, str>>,
-        at: &'static str,
-    ) -> crate::Result<T> {
-        self.map_err(|error| {
-            Error::new(Code::InvalidRequest, message.into())
-                .at(at)
-                .cause(error)
-        })
+        self.map_err_code(Code::Internal, message, at)
     }
 }

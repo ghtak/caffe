@@ -4,8 +4,7 @@ use aws_sdk_s3::config::{BehaviorVersion, Credentials, Region};
 use aws_sdk_s3::presigning::PresigningConfig;
 use uuid::Uuid;
 
-use crate::app::DatabaseExt as _;
-use crate::app::container::db::{Database, Handle};
+use crate::app::db::{Database, DatabaseExt as _, Handle, TxExt as _};
 use crate::app::file_asset::config::Config;
 use crate::error::ResultExt as _;
 use crate::{Code, Error};
@@ -64,13 +63,13 @@ impl FileAssetService {
             .map_err_internal("Invalid pending retention", crate::here!())?;
         let deleted_secs = i64::try_from(self.config.deleted_retention_secs)
             .map_err_internal("Invalid deleted retention", crate::here!())?;
-        let mut conn = db.acquire_conn(crate::here!()).await?;
+        let mut conn = db.conn_here(crate::here!()).await?;
         let ids =
             super::repository::cleanup_candidates(&mut conn.handle(), pending_secs, deleted_secs)
                 .await?;
         drop(conn);
         for id in ids {
-            let mut tx = db.begin_tx(crate::here!()).await?;
+            let mut tx = db.tx_here(crate::here!()).await?;
             let asset = super::repository::lock_cleanup_candidate(
                 &mut tx.handle(),
                 id,
@@ -91,9 +90,7 @@ impl FileAssetService {
                 continue;
             }
             super::repository::remove(&mut tx.handle(), id).await?;
-            tx.commit()
-                .await
-                .map_err_internal("Failed to commit file asset cleanup", crate::here!())?;
+            tx.commit_here(crate::here!()).await?;
         }
         Ok(())
     }

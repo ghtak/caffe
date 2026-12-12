@@ -1,9 +1,8 @@
 use std::sync::Arc;
 
-use crate::app::DatabaseExt as _;
 use crate::app::auth::entity::UserStatus;
 use crate::app::auth::repository::user::Criteria;
-use crate::app::db::Database;
+use crate::app::db::{Database, DatabaseExt as _};
 use crate::app::rbac::repository::{role, user_role};
 use crate::app::utils::trim_nonempty;
 pub struct Query {
@@ -32,7 +31,7 @@ impl UseCase {
             )
             .at(crate::here!()));
         }
-        let mut connection = self.db.acquire_conn(crate::here!()).await?;
+        let mut connection = self.db.conn_here(crate::here!()).await?;
         let mut handle = connection.handle();
         if role::find_by_id(&mut handle, query.role_id)
             .await?

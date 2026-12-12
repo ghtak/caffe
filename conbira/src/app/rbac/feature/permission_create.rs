@@ -1,7 +1,6 @@
 use std::sync::Arc;
 
-use crate::app::DatabaseExt as _;
-use crate::app::db::Database;
+use crate::app::db::{Database, DatabaseExt as _};
 #[derive(Clone)]
 pub struct UseCase {
     db: Arc<Database>,
@@ -12,7 +11,7 @@ impl UseCase {
         &self,
         command: crate::app::rbac::repository::permission::NewPermission,
     ) -> crate::Result<crate::app::rbac::entity::Permission> {
-        let mut connection = self.db.acquire_conn(crate::here!()).await?;
+        let mut connection = self.db.conn_here(crate::here!()).await?;
         crate::app::rbac::repository::permission::insert(&mut connection.handle(), &command).await
     }
 }

@@ -1,7 +1,6 @@
 use std::sync::Arc;
 
-use crate::app::DatabaseExt as _;
-use crate::app::db::Database;
+use crate::app::db::{Database, DatabaseExt as _};
 #[derive(Clone)]
 pub struct UseCase {
     db: Arc<Database>,
@@ -9,7 +8,7 @@ pub struct UseCase {
 impl UseCase {
     pub fn new(db: Arc<Database>) -> Self { Self { db } }
     pub async fn execute(&self, role_id: i64) -> crate::Result<crate::app::rbac::entity::Role> {
-        let mut connection = self.db.acquire_conn(crate::here!()).await?;
+        let mut connection = self.db.conn_here(crate::here!()).await?;
         crate::app::rbac::repository::role::find_by_id(&mut connection.handle(), role_id)
             .await?
             .ok_or_else(|| {

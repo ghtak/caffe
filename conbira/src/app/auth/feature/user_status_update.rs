@@ -1,9 +1,8 @@
 use std::sync::Arc;
 
-use crate::app::DatabaseExt as _;
 use crate::app::auth::entity::UserStatus;
 use crate::app::auth::repository::user;
-use crate::app::container::db::Database;
+use crate::app::db::{Database, DatabaseExt as _};
 
 pub struct Command {
     pub id: i64,
@@ -23,7 +22,7 @@ impl UseCase {
     pub fn new(db: Arc<Database>) -> Self { Self { db } }
 
     pub async fn execute(&self, command: Command) -> crate::Result<()> {
-        let mut connection = self.db.acquire_conn(crate::here!()).await?;
+        let mut connection = self.db.conn_here(crate::here!()).await?;
         if !user::update_status(&mut connection.handle(), command.id, command.status).await? {
             return Err(
                 crate::Error::new(crate::Code::NotFound, "User not found").at(crate::here!())

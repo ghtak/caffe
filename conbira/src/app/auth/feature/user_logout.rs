@@ -1,9 +1,7 @@
 use std::sync::Arc;
 
-use crate::app::DatabaseExt as _;
 use crate::app::auth::service::refresh_token::RefreshTokenService;
-use crate::app::container::db::Database;
-use crate::error::ResultExt as _;
+use crate::app::db::{Database, DatabaseExt as _, TxExt as _};
 #[derive(Clone)]
 pub struct UseCase {
     db: Arc<Database>,
@@ -14,11 +12,9 @@ impl UseCase {
         Self { db, service }
     }
     pub async fn execute(&self, token: &str) -> crate::Result<()> {
-        let mut tx = self.db.begin_tx(crate::here!()).await?;
+        let mut tx = self.db.tx_here(crate::here!()).await?;
         self.service.revoke(&mut tx.handle(), token).await?;
-        tx.commit()
-            .await
-            .map_err_internal("Failed to commit logout", crate::here!())?;
+        tx.commit_here(crate::here!()).await?;
         Ok(())
     }
 }

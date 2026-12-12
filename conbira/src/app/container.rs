@@ -1,16 +1,11 @@
 use std::sync::Arc;
 
-use espr::{cache, sqlxdb};
+use espr::cache;
 
 use crate::app::auth::service::google_oidc::GoogleOidcService;
+use crate::app::db;
 use crate::config::Config;
 use crate::error::ResultExt;
-
-pub mod db {
-    pub type Database = espr::sqlxdb::Database<sqlx::Postgres>;
-    pub type Handle<'a> = espr::sqlxdb::Handle<'a, sqlx::Postgres>;
-    pub type QueryBuilder = sqlx::QueryBuilder<sqlx::Postgres>;
-}
 
 pub struct Container {
     pub config: Config,
@@ -119,26 +114,5 @@ impl Container {
             refresh_token_service,
             google_oidc_service,
         })
-    }
-}
-
-#[async_trait::async_trait]
-pub trait DatabaseExt {
-    async fn acquire_conn(&self, at: &'static str) -> crate::Result<sqlxdb::Conn<sqlx::Postgres>>;
-    async fn begin_tx(&self, at: &'static str) -> crate::Result<sqlxdb::Tx<sqlx::Postgres>>;
-}
-
-#[async_trait::async_trait]
-impl DatabaseExt for db::Database {
-    async fn acquire_conn(&self, at: &'static str) -> crate::Result<sqlxdb::Conn<sqlx::Postgres>> {
-        self.conn()
-            .await
-            .map_err_internal("Failed to get db connection", at)
-    }
-
-    async fn begin_tx(&self, at: &'static str) -> crate::Result<sqlxdb::Tx<sqlx::Postgres>> {
-        self.tx()
-            .await
-            .map_err_internal("Failed to begin db transaction", at)
     }
 }

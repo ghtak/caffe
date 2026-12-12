@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::pin::Pin;
 
 use conbira::Error;
-use conbira::app::DatabaseExt as _;
+use conbira::app::db::DatabaseExt as _;
 use conbira::config::Config;
 use conbira::error::ResultExt as _;
 use espr::sqlxdb::Database;
@@ -159,7 +159,7 @@ pub(crate) async fn run(
                         format!("Failed to read migration {}", migration.path.display()),
                         conbira::here!(),
                     )?;
-                    let mut connection = database.acquire_conn(conbira::here!()).await?;
+                    let mut connection = database.conn_here(conbira::here!()).await?;
                     // The SQL file is the migration itself, not interpolated
                     // user data.
                     sqlx::raw_sql(sqlx::AssertSqlSafe(sql))

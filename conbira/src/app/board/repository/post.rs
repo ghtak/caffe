@@ -1,5 +1,5 @@
 use crate::app::board::entity::{Post, PostSummary};
-use crate::app::container::db::Handle;
+use crate::app::db::Handle;
 use crate::error::ResultExt as _;
 
 pub struct Criteria<'a> {

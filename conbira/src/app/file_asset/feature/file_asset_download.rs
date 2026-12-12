@@ -1,7 +1,6 @@
 use std::sync::Arc;
 
-use crate::app::DatabaseExt as _;
-use crate::app::db::Database;
+use crate::app::db::{Database, DatabaseExt as _};
 use crate::app::file_asset::service::FileAssetService;
 #[derive(Clone)]
 pub struct UseCase {
@@ -14,7 +13,7 @@ impl UseCase {
         &self,
         id: uuid::Uuid,
     ) -> crate::Result<crate::app::file_asset::service::DownloadTicket> {
-        let mut conn = self.db.acquire_conn(crate::here!()).await?;
+        let mut conn = self.db.conn_here(crate::here!()).await?;
         self.service.prepare_download(&mut conn.handle(), id).await
     }
 }

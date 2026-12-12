@@ -1,7 +1,6 @@
 use std::sync::Arc;
 
-use crate::app::DatabaseExt as _;
-use crate::app::db::Database;
+use crate::app::db::{Database, DatabaseExt as _};
 use crate::app::file_asset::service::FileAssetService;
 #[derive(Clone)]
 pub struct UseCase {
@@ -11,7 +10,7 @@ pub struct UseCase {
 impl UseCase {
     pub fn new(db: Arc<Database>, service: Arc<FileAssetService>) -> Self { Self { db, service } }
     pub async fn execute(&self, id: uuid::Uuid) -> crate::Result<()> {
-        let mut conn = self.db.acquire_conn(crate::here!()).await?;
+        let mut conn = self.db.conn_here(crate::here!()).await?;
         self.service.delete(&mut conn.handle(), id).await
     }
 }

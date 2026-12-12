@@ -1,8 +1,7 @@
 use std::sync::Arc;
 
-use crate::app::DatabaseExt as _;
 use crate::app::auth::repository::user::{self, DetailUser};
-use crate::app::container::db::Database;
+use crate::app::db::{Database, DatabaseExt as _};
 use crate::{Code, Error};
 
 #[derive(Clone)]
@@ -14,7 +13,7 @@ impl UseCase {
     pub fn new(db: Arc<Database>) -> Self { Self { db } }
 
     pub async fn execute(&self, id: i64) -> crate::Result<DetailUser> {
-        let mut connection = self.db.acquire_conn(crate::here!()).await?;
+        let mut connection = self.db.conn_here(crate::here!()).await?;
         user::find_detail_by_id(&mut connection.handle(), id)
             .await?
             .ok_or_else(|| Error::new(Code::NotFound, "User not found").at(crate::here!()))

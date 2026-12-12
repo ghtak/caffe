@@ -1,7 +1,6 @@
 use std::sync::Arc;
 
-use crate::app::DatabaseExt as _;
-use crate::app::container::db::Database;
+use crate::app::db::{Database, DatabaseExt as _};
 use crate::app::sample::entity::Sample;
 use crate::app::sample::repository;
 use crate::{Code, Error};
@@ -30,7 +29,7 @@ impl UseCase {
             );
         }
         let offset = i64::from(query.page - 1) * i64::from(query.page_size);
-        let mut connection = self.db.acquire_conn(crate::here!()).await?;
+        let mut connection = self.db.conn_here(crate::here!()).await?;
         let mut items = repository::search(
             &mut connection.handle(),
             &repository::Criteria {

@@ -1,10 +1,8 @@
 use std::sync::Arc;
 
-use crate::app::DatabaseExt as _;
 use crate::app::board::entity::Post;
 use crate::app::board::repository::{post, post_content};
-use crate::app::container::db::Database;
-use crate::error::ResultExt as _;
+use crate::app::db::{Database, DatabaseExt as _, TxExt as _};
 use crate::{Code, Error};
 
 #[derive(Clone)]
@@ -27,7 +25,7 @@ impl UseCase {
         title: &str,
         content: &str,
     ) -> crate::Result<Post> {
-        let mut tx = self.db.begin_tx(crate::here!()).await?;
+        let mut tx = self.db.tx_here(crate::here!()).await?;
         let existing = post::find_by_id(&mut tx.handle(), id)
             .await?
             .ok_or_else(|| Error::new(Code::NotFound, "Post not found").at(crate::here!()))?;
@@ -48,9 +46,7 @@ impl UseCase {
             )
             .await?;
         }
-        tx.commit()
-            .await
-            .map_err_internal("Failed to commit post update", crate::here!())?;
+        tx.commit_here(crate::here!()).await?;
         Ok(updated)
     }
 }

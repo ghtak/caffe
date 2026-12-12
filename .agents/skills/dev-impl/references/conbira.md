@@ -9,11 +9,12 @@ conbira/src/
 ├── lib.rs              # here! 매크로, pub mod {app, config, error, option}, pub use Error/Code/Result
 ├── main.rs / cli/      # 바이너리 진입점 및 CLI(migration 등)
 ├── config.rs           # 최상위 Config (도메인별 Config 조합)
-├── error.rs            # Code, Error, Result, ResultExt (map_err_internal, map_err_invalid_request)
+├── error.rs            # Code, Error, Result, ResultExt (map_err_internal, map_err_code)
 ├── test_support.rs     # #[cfg(test)] 공통 테스트 컨테이너·DB 설정
 └── app/
     ├── mod.rs          # 도메인 모듈 선언, pub use container::*
-    ├── container.rs    # Container (의존성 조립), db::{Database, Handle, QueryBuilder}, DatabaseExt
+    ├── container.rs    # Container 및 도메인별 의존성 조립
+    ├── db.rs           # PostgreSQL 타입 별칭과 DatabaseExt, TxExt
     ├── http.rs         # router(Arc<Container>)에서 /api/<domain> nest 마운트
     ├── http/
     │   ├── extract.rs  # ApiJson, ApiQuery, ApiPath
@@ -51,7 +52,7 @@ src/app/<domain>/
 - 파일명은 `<자원>_<동작>.rs` 형식을 따른다. 기능명은 모듈이 표현하고 파일 최상위에 `#[derive(Clone)] pub struct UseCase`와 `impl UseCase`를 둔다.
 - `new`에서 DB, 서비스 등 실행 간 공유할 의존성만 받는다. `Arc<Database>` 등 저비용으로 복제할 수 있는 핸들을 보관한다. `UseCase`에 전체 `Container`를 전달하지 않는다.
 - `execute(&self, ...)`는 요청마다 달라지는 값을 받아 `crate::Result<T>`를 반환한다. 여러 값을 묶을 때는 파일 최상위에 `Command` 또는 `Query`를 둔다. ID 하나 또는 기존 타입으로 충분하면 그대로 사용한다.
-- 단순 CRUD도 `UseCase`에서 저장소를 호출한다. 단일 연결은 `self.db.acquire_conn(crate::here!())`으로 얻는다. 원자성이 필요한 작업은 `begin_tx`로 시작하고 같은 트랜잭션의 핸들을 공유한 뒤 성공 시 커밋한다.
+- 단순 CRUD도 `UseCase`에서 저장소를 호출한다. 원자성이 필요한 작업은 같은 트랜잭션의 핸들을 공유하고 모두 성공한 뒤 커밋한다.
 
 ### `endpoint` — HTTP 요청과 응답
 - `State(usecase): State<super::UseCase>`로 해당 기능을 받는다. 인증 정보와 권한을 확인하고 `ApiJson`, `ApiQuery`, `ApiPath` 등으로 검증한 입력을 실행 인자로 변환한다. 결과를 HTTP 응답으로 변환한다.
@@ -86,8 +87,13 @@ impl axum::extract::FromRef<Arc<Container>> for feature::sample_create::UseCase 
 
 ## 4. 저장소와 도메인 경계
 
+### `app/db.rs` — 연결과 트랜잭션
+- PostgreSQL 타입은 `crate::app::db`의 `Database`, `Conn`, `Tx<'a>`, `Handle<'a>`, `QueryBuilder` 별칭을 사용한다.
+- `DatabaseExt`로 단일 연결은 `self.db.conn_here(crate::here!()).await?`, 트랜잭션은 `self.db.tx_here(crate::here!()).await?`로 얻는다. `TxExt`의 `tx.commit_here(crate::here!()).await?`는 트랜잭션을 소비한다.
+- 호출부에서 `crate::here!()`로 위치를 전달한다. 확장 메서드가 원인과 위치를 보존해 DB 오류를 변환하므로 호출부에서 같은 오류를 다시 매핑하지 않는다.
+
 ### `repository` (`repository.rs` 또는 `repository/*.rs`)
-- 모든 함수는 첫 인자로 `handle: &mut crate::app::container::db::Handle<'_>`를 받는다.
+- DB 접근 함수는 첫 인자로 `handle: &mut crate::app::db::Handle<'_>`를 받는다.
 - 반환 타입은 `crate::Result<T>`를 사용하며, SQLx 오류는 `.map_err_internal("...", crate::here!())`로 변환한다.
 - 자체 트랜잭션 시작·커밋, 인가 판단, 외부 API 호출을 하지 않는다.
 

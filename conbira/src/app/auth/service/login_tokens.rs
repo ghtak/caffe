@@ -1,9 +1,8 @@
-use crate::app::DatabaseExt as _;
 use crate::app::auth::claims::UserClaims;
 use crate::app::auth::entity::{User, UserStatus};
 use crate::app::auth::repository::user;
 use crate::app::auth::service::refresh_token::RefreshTokenService;
-use crate::app::container::db::{Database, Handle};
+use crate::app::db::{Database, DatabaseExt as _, Handle, TxExt as _};
 use crate::app::rbac::repository::permission;
 use crate::error::ResultExt as _;
 
@@ -22,7 +21,7 @@ pub async fn issue(
     user_id: i64,
 ) -> crate::Result<LoginTokens> {
     let user = {
-        let mut connection = db.acquire_conn(crate::here!()).await?;
+        let mut connection = db.conn_here(crate::here!()).await?;
         let mut handle = connection.handle();
         let user = user::find_by_id(&mut handle, user_id)
             .await?
@@ -39,15 +38,13 @@ pub async fn issue(
         user
     };
     let tokens = {
-        let mut tx = db.begin_tx(crate::here!()).await?;
+        let mut tx = db.tx_here(crate::here!()).await?;
         let refresh = refresh_token_service
             .issue(&mut tx.handle(), user.id)
             .await?;
         let tokens =
             issue_tokens(&mut tx.handle(), jwt_token_service, &user, refresh.token).await?;
-        tx.commit()
-            .await
-            .map_err_internal("Failed to commit login", crate::here!())?;
+        tx.commit_here(crate::here!()).await?;
         tokens
     };
     Ok(tokens)

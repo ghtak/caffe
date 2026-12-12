@@ -1,7 +1,6 @@
 use std::sync::Arc;
 
-use crate::app::DatabaseExt as _;
-use crate::app::db::Database;
+use crate::app::db::{Database, DatabaseExt as _};
 #[derive(Clone)]
 pub struct UseCase {
     db: Arc<Database>,
@@ -14,7 +13,7 @@ impl UseCase {
         author_id: i64,
         content: &str,
     ) -> crate::Result<crate::app::board::entity::Comment> {
-        let mut conn = self.db.acquire_conn(crate::here!()).await?;
+        let mut conn = self.db.conn_here(crate::here!()).await?;
         crate::app::board::repository::comment::update_content(
             &mut conn.handle(),
             id,

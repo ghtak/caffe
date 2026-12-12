@@ -1,10 +1,8 @@
 use std::sync::Arc;
 
-use crate::app::DatabaseExt as _;
 use crate::app::board::entity::Comment;
 use crate::app::board::repository::{comment, post};
-use crate::app::container::db::Database;
-use crate::error::ResultExt as _;
+use crate::app::db::{Database, DatabaseExt as _, TxExt as _};
 use crate::{Code, Error};
 
 #[derive(Clone)]
@@ -20,7 +18,7 @@ impl UseCase {
         author_id: i64,
         content: &str,
     ) -> crate::Result<Comment> {
-        let mut tx = self.db.begin_tx(crate::here!()).await?;
+        let mut tx = self.db.tx_here(crate::here!()).await?;
         if !post::increment_comment_count(&mut tx.handle(), post_id).await? {
             return Err(Error::new(Code::NotFound, "Post not found").at(crate::here!()));
         }
@@ -33,9 +31,7 @@ impl UseCase {
         }
         let created =
             comment::insert(&mut tx.handle(), post_id, parent_id, author_id, content).await?;
-        tx.commit()
-            .await
-            .map_err_internal("Failed to commit comment creation", crate::here!())?;
+        tx.commit_here(crate::here!()).await?;
         Ok(created)
     }
 }

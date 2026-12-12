@@ -1,9 +1,8 @@
 use std::sync::Arc;
 
-use crate::app::DatabaseExt as _;
 use crate::app::board::entity::PostSummary;
 use crate::app::board::repository::post;
-use crate::app::db::Database;
+use crate::app::db::{Database, DatabaseExt as _};
 pub struct Query {
     pub search: Option<String>,
     pub author_id: Option<i64>,
@@ -29,7 +28,7 @@ impl UseCase {
             )
             .at(crate::here!()));
         }
-        let mut connection = self.db.acquire_conn(crate::here!()).await?;
+        let mut connection = self.db.conn_here(crate::here!()).await?;
         let mut items = post::search(
             &mut connection.handle(),
             &post::Criteria {

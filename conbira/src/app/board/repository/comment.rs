@@ -1,5 +1,5 @@
 use crate::app::board::entity::{Comment, CommentSummary};
-use crate::app::container::db::Handle;
+use crate::app::db::Handle;
 use crate::error::ResultExt as _;
 
 pub async fn update_content(

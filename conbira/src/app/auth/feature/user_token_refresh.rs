@@ -1,12 +1,10 @@
 use std::sync::Arc;
 
-use crate::app::DatabaseExt as _;
 use crate::app::auth::entity::UserStatus;
 use crate::app::auth::repository::user;
 use crate::app::auth::service::login_tokens;
 use crate::app::auth::service::refresh_token::RefreshTokenService;
-use crate::app::container::db::Database;
-use crate::error::ResultExt as _;
+use crate::app::db::{Database, DatabaseExt as _, TxExt as _};
 fn renewal_required(remaining: jiff::SignedDuration) -> Option<bool> {
     (remaining > jiff::SignedDuration::ZERO)
         .then_some(remaining <= jiff::SignedDuration::from_secs(72 * 60 * 60))
@@ -33,7 +31,7 @@ impl UseCase {
     pub async fn execute(&self, refresh_token: &str) -> crate::Result<login_tokens::LoginTokens> {
         let unauthorized =
             |at| crate::Error::new(crate::Code::Unauthorized, "Invalid refresh token").at(at);
-        let mut tx = self.db.begin_tx(crate::here!()).await?;
+        let mut tx = self.db.tx_here(crate::here!()).await?;
         let mut handle = tx.handle();
         let record = self
             .refresh_token_service
@@ -64,9 +62,7 @@ impl UseCase {
             refresh_token.to_owned(),
         )
         .await?;
-        tx.commit()
-            .await
-            .map_err_internal("Failed to commit refresh", crate::here!())?;
+        tx.commit_here(crate::here!()).await?;
         Ok(tokens)
     }
 }
