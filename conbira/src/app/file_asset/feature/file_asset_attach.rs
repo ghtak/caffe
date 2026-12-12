@@ -11,24 +11,27 @@ impl UseCase {
     pub fn new(db: Arc<Database>, service: Arc<FileAssetService>) -> Self { Self { db, service } }
     pub async fn execute(&self, id: uuid::Uuid) -> crate::Result<()> {
         use crate::app::file_asset::service::FileAssetStatus;
-        let mut conn = self.db.conn_here(crate::here!()).await?;
-        if !self
-            .service
-            .change_status(
-                &mut conn.handle(),
-                id,
-                FileAssetStatus::Pending,
-                FileAssetStatus::Attached,
-            )
-            .await?
-        {
-            return Err(crate::Error::new(
-                crate::Code::InvalidRequest,
-                "File asset is missing or not pending",
-            )
-            .at(crate::here!()));
-        }
-        Ok(())
+        self.db
+            .with_conn_here(crate::here!(), async |handle| {
+                if !self
+                    .service
+                    .change_status(
+                        handle,
+                        id,
+                        FileAssetStatus::Pending,
+                        FileAssetStatus::Attached,
+                    )
+                    .await?
+                {
+                    return Err(crate::Error::new(
+                        crate::Code::InvalidRequest,
+                        "File asset is missing or not pending",
+                    )
+                    .at(crate::here!()));
+                }
+                Ok(())
+            })
+            .await
     }
 }
 

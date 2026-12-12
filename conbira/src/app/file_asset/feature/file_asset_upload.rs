@@ -13,9 +13,10 @@ impl UseCase {
         &self,
         command: crate::app::file_asset::service::UploadRequest,
     ) -> crate::Result<crate::app::file_asset::service::UploadTicket> {
-        let mut conn = self.db.conn_here(crate::here!()).await?;
-        self.service
-            .prepare_upload(&mut conn.handle(), command)
+        self.db
+            .with_conn_here(crate::here!(), async |handle| {
+                self.service.prepare_upload(handle, command).await
+            })
             .await
     }
 }

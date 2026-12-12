@@ -13,17 +13,17 @@ impl UseCase {
         author_id: i64,
         content: &str,
     ) -> crate::Result<crate::app::board::entity::Comment> {
-        let mut conn = self.db.conn_here(crate::here!()).await?;
-        crate::app::board::repository::comment::update_content(
-            &mut conn.handle(),
-            id,
-            author_id,
-            content,
-        )
-        .await?
-        .ok_or_else(|| {
-            crate::Error::new(crate::Code::NotFound, "Comment not found").at(crate::here!())
-        })
+        self.db
+            .with_conn_here(crate::here!(), async |handle| {
+                crate::app::board::repository::comment::update_content(
+                    handle, id, author_id, content,
+                )
+                .await?
+                .ok_or_else(|| {
+                    crate::Error::new(crate::Code::NotFound, "Comment not found").at(crate::here!())
+                })
+            })
+            .await
     }
 }
 

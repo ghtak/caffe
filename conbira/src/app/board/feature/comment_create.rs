@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use crate::app::board::entity::Comment;
 use crate::app::board::repository::{comment, post};
-use crate::app::db::{Database, DatabaseExt as _, TxExt as _};
+use crate::app::db::{Database, DatabaseExt as _};
 use crate::{Code, Error};
 
 #[derive(Clone)]
@@ -18,21 +18,22 @@ impl UseCase {
         author_id: i64,
         content: &str,
     ) -> crate::Result<Comment> {
-        let mut tx = self.db.tx_here(crate::here!()).await?;
-        if !post::increment_comment_count(&mut tx.handle(), post_id).await? {
-            return Err(Error::new(Code::NotFound, "Post not found").at(crate::here!()));
-        }
-        if let Some(parent_id) = parent_id
-            && !comment::is_active_root(&mut tx.handle(), post_id, parent_id).await?
-        {
-            return Err(
-                Error::new(Code::InvalidRequest, "Invalid parent comment").at(crate::here!())
-            );
-        }
-        let created =
-            comment::insert(&mut tx.handle(), post_id, parent_id, author_id, content).await?;
-        tx.commit_here(crate::here!()).await?;
-        Ok(created)
+        self.db
+            .with_tx_here(crate::here!(), async |handle| {
+                if !post::increment_comment_count(handle, post_id).await? {
+                    return Err(Error::new(Code::NotFound, "Post not found").at(crate::here!()));
+                }
+                if let Some(parent_id) = parent_id
+                    && !comment::is_active_root(handle, post_id, parent_id).await?
+                {
+                    return Err(Error::new(Code::InvalidRequest, "Invalid parent comment")
+                        .at(crate::here!()));
+                }
+                let created =
+                    comment::insert(handle, post_id, parent_id, author_id, content).await?;
+                Ok(created)
+            })
+            .await
     }
 }
 

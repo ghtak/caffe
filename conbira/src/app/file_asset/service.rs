@@ -63,11 +63,11 @@ impl FileAssetService {
             .map_err_internal("Invalid pending retention", crate::here!())?;
         let deleted_secs = i64::try_from(self.config.deleted_retention_secs)
             .map_err_internal("Invalid deleted retention", crate::here!())?;
-        let mut conn = db.conn_here(crate::here!()).await?;
-        let ids =
-            super::repository::cleanup_candidates(&mut conn.handle(), pending_secs, deleted_secs)
-                .await?;
-        drop(conn);
+        let ids = db
+            .with_conn_here(crate::here!(), async |handle| {
+                super::repository::cleanup_candidates(handle, pending_secs, deleted_secs).await
+            })
+            .await?;
         for id in ids {
             let mut tx = db.tx_here(crate::here!()).await?;
             let asset = super::repository::lock_cleanup_candidate(

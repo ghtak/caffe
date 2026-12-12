@@ -11,8 +11,11 @@ impl UseCase {
         &self,
         command: crate::app::rbac::repository::permission::NewPermission,
     ) -> crate::Result<crate::app::rbac::entity::Permission> {
-        let mut connection = self.db.conn_here(crate::here!()).await?;
-        crate::app::rbac::repository::permission::insert(&mut connection.handle(), &command).await
+        self.db
+            .with_conn_here(crate::here!(), async |handle| {
+                crate::app::rbac::repository::permission::insert(handle, &command).await
+            })
+            .await
     }
 }
 

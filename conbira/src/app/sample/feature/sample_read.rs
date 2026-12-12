@@ -12,10 +12,13 @@ pub struct UseCase {
 impl UseCase {
     pub fn new(db: Arc<Database>) -> Self { Self { db } }
     pub async fn execute(&self, id: i64) -> crate::Result<Sample> {
-        let mut connection = self.db.conn_here(crate::here!()).await?;
-        repository::find_by_id(&mut connection.handle(), id)
-            .await?
-            .ok_or_else(|| Error::new(Code::NotFound, "Sample not found").at(crate::here!()))
+        self.db
+            .with_conn_here(crate::here!(), async |handle| {
+                repository::find_by_id(handle, id).await?.ok_or_else(|| {
+                    Error::new(Code::NotFound, "Sample not found").at(crate::here!())
+                })
+            })
+            .await
     }
 }
 

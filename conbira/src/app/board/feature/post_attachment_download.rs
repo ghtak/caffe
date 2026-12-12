@@ -18,21 +18,21 @@ impl UseCase {
         post_id: i64,
         asset_id: uuid::Uuid,
     ) -> crate::Result<crate::app::file_asset::service::DownloadTicket> {
-        let mut conn = self.db.conn_here(crate::here!()).await?;
-        if !crate::app::board::repository::post_attachment::is_downloadable(
-            &mut conn.handle(),
-            post_id,
-            asset_id,
-        )
-        .await?
-        {
-            return Err(
-                crate::Error::new(crate::Code::NotFound, "Post attachment not found")
-                    .at(crate::here!()),
-            );
-        }
-        self.service
-            .prepare_download(&mut conn.handle(), asset_id)
+        self.db
+            .with_conn_here(crate::here!(), async |handle| {
+                if !crate::app::board::repository::post_attachment::is_downloadable(
+                    handle, post_id, asset_id,
+                )
+                .await?
+                {
+                    return Err(crate::Error::new(
+                        crate::Code::NotFound,
+                        "Post attachment not found",
+                    )
+                    .at(crate::here!()));
+                }
+                self.service.prepare_download(handle, asset_id).await
+            })
             .await
     }
 }

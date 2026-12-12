@@ -45,10 +45,12 @@ impl UseCase {
         };
         let email = command.email.trim().to_ascii_lowercase();
 
-        let identity = {
-            let mut connection = self.db.conn_here(crate::here!()).await?;
-            identity::find_local_by_email(&mut connection.handle(), &email).await?
-        };
+        let identity = self
+            .db
+            .with_conn_here(crate::here!(), async |handle| {
+                identity::find_local_by_email(handle, &email).await
+            })
+            .await?;
 
         let hash = identity
             .as_ref()

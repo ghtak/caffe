@@ -8,10 +8,12 @@ pub struct UseCase {
 impl UseCase {
     pub fn new(db: Arc<Database>) -> Self { Self { db } }
     pub async fn execute(&self, user_id: i64, role_id: i64) -> crate::Result<()> {
-        let mut connection = self.db.conn_here(crate::here!()).await?;
-        crate::app::rbac::repository::user_role::insert(&mut connection.handle(), user_id, role_id)
-            .await?;
-        Ok(())
+        self.db
+            .with_conn_here(crate::here!(), async |handle| {
+                crate::app::rbac::repository::user_role::insert(handle, user_id, role_id).await?;
+                Ok(())
+            })
+            .await
     }
 }
 

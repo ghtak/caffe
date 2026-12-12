@@ -4,6 +4,7 @@ use std::path::Path;
 
 use component::Component;
 
+use crate::app::db::DatabaseExt as _;
 use crate::error::ResultExt as _;
 
 #[derive(serde::Deserialize, Debug, Clone)]
@@ -44,60 +45,59 @@ impl BootstrapConfig {
             .await
             .map_err_internal("Failed to initialize database", crate::here!())?;
         let service = crate::app_config::ConfigService::new(&deks);
-        let mut conn = db
-            .conn()
-            .await
-            .map_err_internal("Failed to get database connection", crate::here!())?;
-        async fn read<T: serde::de::DeserializeOwned>(
-            service: &crate::app_config::ConfigService<'_>,
-            handle: &mut espr::sqlxdb::Handle<'_, sqlx::Postgres>,
-            component: Component,
-        ) -> crate::Result<Option<T>> {
-            let key = component.as_str();
-            match service.get(handle, key).await? {
-                Some(value) => espr::config::load_str(&value, config::FileFormat::Toml, None)
-                    .map(Some)
-                    .map_err_internal(
-                        format!("Invalid stored configuration: {key}"),
-                        crate::here!(),
-                    ),
-                None if component.is_required() => Err(crate::Error::new(
-                    crate::Code::InvalidConfiguration,
-                    format!("Missing stored configuration: {key}"),
-                )
-                .at(crate::here!())),
-                None => Ok(None),
+        db.with_conn_here(crate::here!(), async |handle| {
+            async fn read<T: serde::de::DeserializeOwned>(
+                service: &crate::app_config::ConfigService<'_>,
+                handle: &mut espr::sqlxdb::Handle<'_, sqlx::Postgres>,
+                component: Component,
+            ) -> crate::Result<Option<T>> {
+                let key = component.as_str();
+                match service.get(handle, key).await? {
+                    Some(value) => espr::config::load_str(&value, config::FileFormat::Toml, None)
+                        .map(Some)
+                        .map_err_internal(
+                            format!("Invalid stored configuration: {key}"),
+                            crate::here!(),
+                        ),
+                    None if component.is_required() => Err(crate::Error::new(
+                        crate::Code::InvalidConfiguration,
+                        format!("Missing stored configuration: {key}"),
+                    )
+                    .at(crate::here!())),
+                    None => Ok(None),
+                }
             }
-        }
-        macro_rules! required {
-            ($component:ident) => {
-                read(&service, &mut conn.handle(), Component::$component)
-                    .await?
-                    .ok_or_else(|| {
-                        crate::Error::new(
-                            crate::Code::InvalidConfiguration,
-                            format!(
-                                "Missing stored configuration: {}",
-                                Component::$component.as_str()
-                            ),
-                        )
-                        .at(crate::here!())
-                    })?
-            };
-        }
-        Ok(Config {
-            trace: self.trace,
-            database: self.database,
-            kms: self.kms,
-            cache: required!(Cache),
-            http: required!(Http),
-            tls: read(&service, &mut conn.handle(), Component::Tls).await?,
-            jwt: required!(Jwt),
-            ed25519: required!(Ed25519),
-            argon2: required!(Argon2),
-            auth: required!(Auth),
-            file_asset: required!(FileAsset),
+            macro_rules! required {
+                ($component:ident) => {
+                    read(&service, handle, Component::$component)
+                        .await?
+                        .ok_or_else(|| {
+                            crate::Error::new(
+                                crate::Code::InvalidConfiguration,
+                                format!(
+                                    "Missing stored configuration: {}",
+                                    Component::$component.as_str()
+                                ),
+                            )
+                            .at(crate::here!())
+                        })?
+                };
+            }
+            Ok(Config {
+                trace: self.trace,
+                database: self.database,
+                kms: self.kms,
+                cache: required!(Cache),
+                http: required!(Http),
+                tls: read(&service, handle, Component::Tls).await?,
+                jwt: required!(Jwt),
+                ed25519: required!(Ed25519),
+                argon2: required!(Argon2),
+                auth: required!(Auth),
+                file_asset: required!(FileAsset),
+            })
         })
+        .await
     }
 }
 

@@ -3,7 +3,7 @@ use std::sync::Arc;
 use crate::app::auth::entity::{Provider, UserInfo};
 use crate::app::auth::repository::{identity, user};
 use crate::app::auth::service::password_hash::PasswordHashService;
-use crate::app::db::{Database, DatabaseExt as _, TxExt as _};
+use crate::app::db::{Database, DatabaseExt as _, Handle};
 use crate::app::rbac::repository::{role, user_role};
 
 pub struct Command {
@@ -33,29 +33,32 @@ impl UseCase {
         let email = command.email.trim().to_ascii_lowercase();
         let password_hash = self.password_hasher.hash(command.password).await?;
 
-        let mut tx = self.db.tx_here(crate::here!()).await?;
-        let mut handle = tx.handle();
-        let user = user::insert(
-            &mut handle,
-            &user::NewUser {
-                nickname,
-                status: command.status,
-            },
-        )
-        .await?;
-        identity::insert(
-            &mut handle,
-            &identity::NewIdentity {
-                user_id: user.id,
-                provider: Provider::Local,
-                provider_subject: user.id.to_string(),
-                email: email.clone(),
-                password_hash: Some(password_hash),
-            },
-        )
-        .await?;
-        assign_roles(&mut handle, user.id, &command.role_codes).await?;
-        tx.commit_here(crate::here!()).await?;
+        let user = self
+            .db
+            .with_tx_here(crate::here!(), async |handle| {
+                let user = user::insert(
+                    handle,
+                    &user::NewUser {
+                        nickname,
+                        status: command.status,
+                    },
+                )
+                .await?;
+                identity::insert(
+                    handle,
+                    &identity::NewIdentity {
+                        user_id: user.id,
+                        provider: Provider::Local,
+                        provider_subject: user.id.to_string(),
+                        email: email.clone(),
+                        password_hash: Some(password_hash),
+                    },
+                )
+                .await?;
+                assign_roles(handle, user.id, &command.role_codes).await?;
+                Ok(user)
+            })
+            .await?;
 
         Ok(UserInfo {
             id: user.id,
@@ -68,22 +71,23 @@ impl UseCase {
 }
 
 async fn assign_roles(
-    handle: &mut crate::app::db::Handle<'_>,
+    handle: &mut Handle<'_>,
     user_id: i64,
     role_codes: &[String],
 ) -> crate::Result<()> {
-    let mut seen = std::collections::HashSet::new();
-    for code in role_codes {
-        if !seen.insert(code) {
-            continue;
-        }
-        let role = role::find_by_code(handle, code).await?.ok_or_else(|| {
-            crate::Error::new(crate::Code::NotFound, format!("Role not found: {code}"))
-                .at(crate::here!())
-        })?;
-        user_role::insert(handle, user_id, role.id).await?;
+    if role_codes.is_empty() {
+        return Ok(());
     }
-    Ok(())
+    let roles = role::find_by_codes(handle, role_codes).await?;
+    let found: std::collections::HashSet<_> = roles.iter().map(|role| &role.code).collect();
+    if let Some(code) = role_codes.iter().find(|code| !found.contains(*code)) {
+        return Err(
+            crate::Error::new(crate::Code::NotFound, format!("Role not found: {code}"))
+                .at(crate::here!()),
+        );
+    }
+    let role_ids: Vec<_> = roles.iter().map(|role| role.id).collect();
+    user_role::insert_many(handle, user_id, &role_ids).await
 }
 
 pub mod endpoint {

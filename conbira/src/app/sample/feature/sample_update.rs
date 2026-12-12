@@ -17,15 +17,19 @@ pub struct UseCase {
 impl UseCase {
     pub fn new(db: Arc<Database>) -> Self { Self { db } }
     pub async fn execute(&self, command: Command) -> crate::Result<Sample> {
-        let mut connection = self.db.conn_here(crate::here!()).await?;
-        let mut handle = connection.handle();
-        let mut sample = repository::find_by_id(&mut handle, command.id)
-            .await?
-            .ok_or_else(|| Error::new(Code::NotFound, "Sample not found").at(crate::here!()))?;
-        sample.name = command.name;
-        repository::update(&mut handle, &sample)
-            .await?
-            .ok_or_else(|| Error::new(Code::NotFound, "Sample not found").at(crate::here!()))
+        self.db
+            .with_conn_here(crate::here!(), async |handle| {
+                let mut sample = repository::find_by_id(handle, command.id)
+                    .await?
+                    .ok_or_else(|| {
+                        Error::new(Code::NotFound, "Sample not found").at(crate::here!())
+                    })?;
+                sample.name = command.name;
+                repository::update(handle, &sample).await?.ok_or_else(|| {
+                    Error::new(Code::NotFound, "Sample not found").at(crate::here!())
+                })
+            })
+            .await
     }
 }
 

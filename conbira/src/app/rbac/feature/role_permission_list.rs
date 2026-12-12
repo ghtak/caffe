@@ -11,17 +11,19 @@ impl UseCase {
         &self,
         role_id: i64,
     ) -> crate::Result<Vec<crate::app::rbac::entity::Permission>> {
-        let mut connection = self.db.conn_here(crate::here!()).await?;
-        let mut handle = connection.handle();
-        if crate::app::rbac::repository::role::find_by_id(&mut handle, role_id)
-            .await?
-            .is_none()
-        {
-            return Err(
-                crate::Error::new(crate::Code::NotFound, "Role not found").at(crate::here!())
-            );
-        }
-        crate::app::rbac::repository::role_permission::list_by_role_id(&mut handle, role_id).await
+        self.db
+            .with_conn_here(crate::here!(), async |handle| {
+                if crate::app::rbac::repository::role::find_by_id(handle, role_id)
+                    .await?
+                    .is_none()
+                {
+                    return Err(crate::Error::new(crate::Code::NotFound, "Role not found")
+                        .at(crate::here!()));
+                }
+                crate::app::rbac::repository::role_permission::list_by_role_id(handle, role_id)
+                    .await
+            })
+            .await
     }
 }
 

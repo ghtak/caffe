@@ -89,8 +89,9 @@ impl axum::extract::FromRef<Arc<Container>> for feature::sample_create::UseCase 
 
 ### `app/db.rs` — 연결과 트랜잭션
 - PostgreSQL 타입은 `crate::app::db`의 `Database`, `Conn`, `Tx<'a>`, `Handle<'a>`, `QueryBuilder` 별칭을 사용한다.
-- `DatabaseExt`로 단일 연결은 `self.db.conn_here(crate::here!()).await?`, 트랜잭션은 `self.db.tx_here(crate::here!()).await?`로 얻는다. `TxExt`의 `tx.commit_here(crate::here!()).await?`는 트랜잭션을 소비한다.
-- 호출부에서 `crate::here!()`로 위치를 전달한다. 확장 메서드가 원인과 위치를 보존해 DB 오류를 변환하므로 호출부에서 같은 오류를 다시 매핑하지 않는다.
+- `DatabaseExt`의 `with_conn_here`로 한 연결에서 작업한다. 여러 변경을 함께 커밋하거나 롤백해야 하면 `with_tx_here`를 사용한다. 두 메서드 모두 `async |handle|`에 `&mut Handle<'_>`을 전달한다. 이 핸들을 저장소에 그대로 넘긴다.
+- `with_tx_here`는 콜백이 `Ok`를 반환하면 커밋한 뒤 결과를 돌려준다. `Err`이면 커밋하지 않고 원래 오류를 전파한다. 콜백 안의 조기 `Ok`도 커밋하므로, 커밋 없이 다음 항목으로 넘어가야 하는 파일 정리 루프처럼 직접 제어가 필요할 때는 `tx_here`와 `TxExt::commit_here`를 사용한다.
+- 호출부에서 `crate::here!()`로 위치를 전달한다. 연결 획득, 트랜잭션 시작 및 커밋 오류는 확장 메서드에서 변환한다. 콜백에는 같은 핸들이 필요한 작업만 넣고, 기존 트랜잭션에 참여하는 함수에는 핸들을 전달한다.
 
 ### `repository` (`repository.rs` 또는 `repository/*.rs`)
 - DB 접근 함수는 첫 인자로 `handle: &mut crate::app::db::Handle<'_>`를 받는다.

@@ -8,15 +8,17 @@ pub struct UseCase {
 impl UseCase {
     pub fn new(db: Arc<Database>) -> Self { Self { db } }
     pub async fn execute(&self, id: i64, author_id: i64) -> crate::Result<()> {
-        let mut conn = self.db.conn_here(crate::here!()).await?;
-        if !crate::app::board::repository::comment::delete(&mut conn.handle(), id, author_id)
-            .await?
-        {
-            return Err(
-                crate::Error::new(crate::Code::NotFound, "Comment not found").at(crate::here!()),
-            );
-        }
-        Ok(())
+        self.db
+            .with_conn_here(crate::here!(), async |handle| {
+                if !crate::app::board::repository::comment::delete(handle, id, author_id).await? {
+                    return Err(
+                        crate::Error::new(crate::Code::NotFound, "Comment not found")
+                            .at(crate::here!()),
+                    );
+                }
+                Ok(())
+            })
+            .await
     }
 }
 

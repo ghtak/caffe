@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use crate::app::board::entity::Post;
 use crate::app::board::repository::{post, post_content};
-use crate::app::db::{Database, DatabaseExt as _, TxExt as _};
+use crate::app::db::{Database, DatabaseExt as _};
 
 pub struct Command {
     pub board_slug: String,
@@ -28,29 +28,31 @@ impl UseCase {
         caller: crate::app::auth::claims::UserClaims,
         command: Command,
     ) -> crate::Result<Post> {
-        let mut tx = self.db.tx_here(crate::here!()).await?;
-        let post = post::insert(
-            &mut tx.handle(),
-            &post::NewPost {
-                board_slug: command.board_slug,
-                title: command.title,
-                author_id: caller.id,
-            },
-        )
-        .await?;
-        post_content::insert(&mut tx.handle(), post.id, &command.content).await?;
-        if let Some(changes) = command.attachments {
-            crate::app::board::service::change_attachments(
-                &mut tx.handle(),
-                &self.service,
-                caller.id,
-                &post,
-                changes,
-            )
-            .await?;
-        }
-        tx.commit_here(crate::here!()).await?;
-        Ok(post)
+        self.db
+            .with_tx_here(crate::here!(), async |handle| {
+                let post = post::insert(
+                    handle,
+                    &post::NewPost {
+                        board_slug: command.board_slug,
+                        title: command.title,
+                        author_id: caller.id,
+                    },
+                )
+                .await?;
+                post_content::insert(handle, post.id, &command.content).await?;
+                if let Some(changes) = command.attachments {
+                    crate::app::board::service::change_attachments(
+                        handle,
+                        &self.service,
+                        caller.id,
+                        &post,
+                        changes,
+                    )
+                    .await?;
+                }
+                Ok(post)
+            })
+            .await
     }
 }
 

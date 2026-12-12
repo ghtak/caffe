@@ -22,13 +22,15 @@ impl UseCase {
     pub fn new(db: Arc<Database>) -> Self { Self { db } }
 
     pub async fn execute(&self, command: Command) -> crate::Result<()> {
-        let mut connection = self.db.conn_here(crate::here!()).await?;
-        if !user::update_status(&mut connection.handle(), command.id, command.status).await? {
-            return Err(
-                crate::Error::new(crate::Code::NotFound, "User not found").at(crate::here!())
-            );
-        }
-        Ok(())
+        self.db
+            .with_conn_here(crate::here!(), async |handle| {
+                if !user::update_status(handle, command.id, command.status).await? {
+                    return Err(crate::Error::new(crate::Code::NotFound, "User not found")
+                        .at(crate::here!()));
+                }
+                Ok(())
+            })
+            .await
     }
 }
 

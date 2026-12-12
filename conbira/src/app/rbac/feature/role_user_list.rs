@@ -31,31 +31,29 @@ impl UseCase {
             )
             .at(crate::here!()));
         }
-        let mut connection = self.db.conn_here(crate::here!()).await?;
-        let mut handle = connection.handle();
-        if role::find_by_id(&mut handle, query.role_id)
-            .await?
-            .is_none()
-        {
-            return Err(
-                crate::Error::new(crate::Code::NotFound, "Role not found").at(crate::here!())
-            );
-        }
-        let mut items = user_role::search_by_role_id(
-            &mut handle,
-            query.role_id,
-            &Criteria {
-                name: trim_nonempty(query.name.as_deref()),
-                email: trim_nonempty(query.email.as_deref()),
-                status: query.status,
-                limit: i64::from(query.page_size) + 1,
-                offset: i64::from(query.page - 1) * i64::from(query.page_size),
-            },
-        )
-        .await?;
-        let has_next = items.len() > query.page_size as usize;
-        items.truncate(query.page_size as usize);
-        Ok(Output { items, has_next })
+        self.db
+            .with_conn_here(crate::here!(), async |handle| {
+                if role::find_by_id(handle, query.role_id).await?.is_none() {
+                    return Err(crate::Error::new(crate::Code::NotFound, "Role not found")
+                        .at(crate::here!()));
+                }
+                let mut items = user_role::search_by_role_id(
+                    handle,
+                    query.role_id,
+                    &Criteria {
+                        name: trim_nonempty(query.name.as_deref()),
+                        email: trim_nonempty(query.email.as_deref()),
+                        status: query.status,
+                        limit: i64::from(query.page_size) + 1,
+                        offset: i64::from(query.page - 1) * i64::from(query.page_size),
+                    },
+                )
+                .await?;
+                let has_next = items.len() > query.page_size as usize;
+                items.truncate(query.page_size as usize);
+                Ok(Output { items, has_next })
+            })
+            .await
     }
 }
 

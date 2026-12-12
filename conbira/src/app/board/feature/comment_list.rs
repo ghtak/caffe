@@ -11,8 +11,11 @@ impl UseCase {
         &self,
         post_id: i64,
     ) -> crate::Result<Vec<crate::app::board::entity::CommentSummary>> {
-        let mut conn = self.db.conn_here(crate::here!()).await?;
-        crate::app::board::repository::comment::list(&mut conn.handle(), post_id).await
+        self.db
+            .with_conn_here(crate::here!(), async |handle| {
+                crate::app::board::repository::comment::list(handle, post_id).await
+            })
+            .await
     }
 }
 

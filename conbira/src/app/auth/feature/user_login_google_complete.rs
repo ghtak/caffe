@@ -5,7 +5,7 @@ use crate::app::auth::entity::{Provider, UserStatus};
 use crate::app::auth::repository::{identity, user};
 use crate::app::auth::service::google_oidc::GoogleOidcService;
 use crate::app::auth::service::login_tokens::{self, LoginTokens};
-use crate::app::db::{DatabaseExt as _, TxExt as _};
+use crate::app::db::DatabaseExt as _;
 use crate::app::rbac::repository::{role, user_role};
 use crate::{Code, Error};
 
@@ -60,51 +60,55 @@ impl UseCase {
             })?;
         let login = serde_json::from_str(&value).expect("valid cached Google login state");
         let profile = oidc.complete_login(code, state, login).await?;
-        let mut tx = self.db.tx_here(crate::here!()).await?;
-        let mut handle = tx.handle();
-        identity::lock_subject(&mut handle, &profile.subject).await?;
-        let identity = match identity::find_by_provider_subject(
-            &mut handle,
-            Provider::Google,
-            &profile.subject,
-        )
-        .await?
-        {
-            Some(identity) => identity,
-            None => {
-                if !profile.email_verified {
-                    return Err(
-                        Error::new(Code::Unauthorized, "Google email is not verified")
-                            .at(crate::here!()),
-                    );
-                }
-                let user = user::insert(
-                    &mut handle,
-                    &user::NewUser {
-                        nickname: profile.nickname,
-                        status: UserStatus::Registered,
-                    },
+        let identity = self
+            .db
+            .with_tx_here(crate::here!(), async |handle| {
+                identity::lock_subject(handle, &profile.subject).await?;
+                let identity = match identity::find_by_provider_subject(
+                    handle,
+                    Provider::Google,
+                    &profile.subject,
                 )
-                .await?;
-                let identity = identity::insert(
-                    &mut handle,
-                    &identity::NewIdentity {
-                        user_id: user.id,
-                        provider: Provider::Google,
-                        provider_subject: profile.subject,
-                        email: profile.email.trim().to_ascii_lowercase(),
-                        password_hash: None,
-                    },
-                )
-                .await?;
-                let role = role::find_by_code(&mut handle, "user")
-                    .await?
-                    .ok_or_else(|| Error::internal("User role not found").at(crate::here!()))?;
-                user_role::insert(&mut handle, user.id, role.id).await?;
-                identity
-            }
-        };
-        tx.commit_here(crate::here!()).await?;
+                .await?
+                {
+                    Some(identity) => identity,
+                    None => {
+                        if !profile.email_verified {
+                            return Err(Error::new(
+                                Code::Unauthorized,
+                                "Google email is not verified",
+                            )
+                            .at(crate::here!()));
+                        }
+                        let user = user::insert(
+                            handle,
+                            &user::NewUser {
+                                nickname: profile.nickname,
+                                status: UserStatus::Registered,
+                            },
+                        )
+                        .await?;
+                        let identity = identity::insert(
+                            handle,
+                            &identity::NewIdentity {
+                                user_id: user.id,
+                                provider: Provider::Google,
+                                provider_subject: profile.subject,
+                                email: profile.email.trim().to_ascii_lowercase(),
+                                password_hash: None,
+                            },
+                        )
+                        .await?;
+                        let role = role::find_by_code(handle, "user").await?.ok_or_else(|| {
+                            Error::internal("User role not found").at(crate::here!())
+                        })?;
+                        user_role::insert(handle, user.id, role.id).await?;
+                        identity
+                    }
+                };
+                Ok(identity)
+            })
+            .await?;
         login_tokens::issue(&self.db, &self.jwt, &self.refresh, identity.user_id).await
     }
 }

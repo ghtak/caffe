@@ -12,15 +12,19 @@ pub struct UseCase {
 impl UseCase {
     pub fn new(db: Arc<Database>) -> Self { Self { db } }
     pub async fn execute(&self, id: i64) -> crate::Result<Output> {
-        let mut conn = self.db.conn_here(crate::here!()).await?;
-        let post = crate::app::board::repository::post::find_by_id(&mut conn.handle(), id)
-            .await?
-            .ok_or_else(|| {
-                crate::Error::new(crate::Code::NotFound, "Post not found").at(crate::here!())
-            })?;
-        let attachments =
-            crate::app::board::repository::post_attachment::list(&mut conn.handle(), id).await?;
-        Ok(Output { post, attachments })
+        self.db
+            .with_conn_here(crate::here!(), async |handle| {
+                let post = crate::app::board::repository::post::find_by_id(handle, id)
+                    .await?
+                    .ok_or_else(|| {
+                        crate::Error::new(crate::Code::NotFound, "Post not found")
+                            .at(crate::here!())
+                    })?;
+                let attachments =
+                    crate::app::board::repository::post_attachment::list(handle, id).await?;
+                Ok(Output { post, attachments })
+            })
+            .await
     }
 }
 

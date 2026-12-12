@@ -28,21 +28,24 @@ impl UseCase {
             )
             .at(crate::here!()));
         }
-        let mut connection = self.db.conn_here(crate::here!()).await?;
-        let mut items = post::search(
-            &mut connection.handle(),
-            &post::Criteria {
-                search: query.search.as_deref(),
-                author_id: query.author_id,
-                board_slug: &query.board_slug,
-                limit: i64::from(query.page_size) + 1,
-                offset: i64::from(query.page - 1) * i64::from(query.page_size),
-            },
-        )
-        .await?;
-        let has_next = items.len() > query.page_size as usize;
-        items.truncate(query.page_size as usize);
-        Ok(Output { items, has_next })
+        self.db
+            .with_conn_here(crate::here!(), async |handle| {
+                let mut items = post::search(
+                    handle,
+                    &post::Criteria {
+                        search: query.search.as_deref(),
+                        author_id: query.author_id,
+                        board_slug: &query.board_slug,
+                        limit: i64::from(query.page_size) + 1,
+                        offset: i64::from(query.page - 1) * i64::from(query.page_size),
+                    },
+                )
+                .await?;
+                let has_next = items.len() > query.page_size as usize;
+                items.truncate(query.page_size as usize);
+                Ok(Output { items, has_next })
+            })
+            .await
     }
 }
 

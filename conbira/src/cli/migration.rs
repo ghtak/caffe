@@ -159,16 +159,23 @@ pub(crate) async fn run(
                         format!("Failed to read migration {}", migration.path.display()),
                         conbira::here!(),
                     )?;
-                    let mut connection = database.conn_here(conbira::here!()).await?;
-                    // The SQL file is the migration itself, not interpolated
-                    // user data.
-                    sqlx::raw_sql(sqlx::AssertSqlSafe(sql))
-                        .execute(connection.handle().conn())
-                        .await
-                        .map_err_internal(
-                            format!("Failed to execute migration {}", migration.path.display()),
-                            conbira::here!(),
-                        )?;
+                    database
+                        .with_conn_here(conbira::here!(), async |handle| {
+                            // The SQL file is the migration itself, not
+                            // interpolated user data.
+                            sqlx::raw_sql(sqlx::AssertSqlSafe(sql))
+                                .execute(handle.conn())
+                                .await
+                                .map_err_internal(
+                                    format!(
+                                        "Failed to execute migration {}",
+                                        migration.path.display()
+                                    ),
+                                    conbira::here!(),
+                                )?;
+                            Ok(())
+                        })
+                        .await?;
                 }
                 MigrationTask::Code(migration) => migration.run(&database).await?,
             }

@@ -8,19 +8,19 @@ pub struct UseCase {
 impl UseCase {
     pub fn new(db: Arc<Database>) -> Self { Self { db } }
     pub async fn execute(&self, user_id: i64, role_id: i64) -> crate::Result<()> {
-        let mut connection = self.db.conn_here(crate::here!()).await?;
-        if !crate::app::rbac::repository::user_role::delete(
-            &mut connection.handle(),
-            user_id,
-            role_id,
-        )
-        .await?
-        {
-            return Err(
-                crate::Error::new(crate::Code::NotFound, "User role not found").at(crate::here!()),
-            );
-        }
-        Ok(())
+        self.db
+            .with_conn_here(crate::here!(), async |handle| {
+                if !crate::app::rbac::repository::user_role::delete(handle, user_id, role_id)
+                    .await?
+                {
+                    return Err(
+                        crate::Error::new(crate::Code::NotFound, "User role not found")
+                            .at(crate::here!()),
+                    );
+                }
+                Ok(())
+            })
+            .await
     }
 }
 

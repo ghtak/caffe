@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use crate::app::board::entity::Post;
 use crate::app::board::repository::{post, post_content};
-use crate::app::db::{Database, DatabaseExt as _, TxExt as _};
+use crate::app::db::{Database, DatabaseExt as _};
 use crate::{Code, Error};
 
 #[derive(Clone)]
@@ -25,29 +25,35 @@ impl UseCase {
         title: &str,
         content: &str,
     ) -> crate::Result<Post> {
-        let mut tx = self.db.tx_here(crate::here!()).await?;
-        let existing = post::find_by_id(&mut tx.handle(), id)
-            .await?
-            .ok_or_else(|| Error::new(Code::NotFound, "Post not found").at(crate::here!()))?;
-        if existing.summary.post.author_id != caller.id {
-            return Err(Error::new(Code::Forbidden, "Post access denied").at(crate::here!()));
-        }
-        let updated = post::update_title(&mut tx.handle(), id, caller.id, title)
-            .await?
-            .ok_or_else(|| Error::new(Code::NotFound, "Post not found").at(crate::here!()))?;
-        post_content::update(&mut tx.handle(), id, content).await?;
-        if let Some(changes) = attachments {
-            crate::app::board::service::change_attachments(
-                &mut tx.handle(),
-                &self.service,
-                caller.id,
-                &updated,
-                changes,
-            )
-            .await?;
-        }
-        tx.commit_here(crate::here!()).await?;
-        Ok(updated)
+        self.db
+            .with_tx_here(crate::here!(), async |handle| {
+                let existing = post::find_by_id(handle, id).await?.ok_or_else(|| {
+                    Error::new(Code::NotFound, "Post not found").at(crate::here!())
+                })?;
+                if existing.summary.post.author_id != caller.id {
+                    return Err(
+                        Error::new(Code::Forbidden, "Post access denied").at(crate::here!())
+                    );
+                }
+                let updated = post::update_title(handle, id, caller.id, title)
+                    .await?
+                    .ok_or_else(|| {
+                        Error::new(Code::NotFound, "Post not found").at(crate::here!())
+                    })?;
+                post_content::update(handle, id, content).await?;
+                if let Some(changes) = attachments {
+                    crate::app::board::service::change_attachments(
+                        handle,
+                        &self.service,
+                        caller.id,
+                        &updated,
+                        changes,
+                    )
+                    .await?;
+                }
+                Ok(updated)
+            })
+            .await
     }
 }
 

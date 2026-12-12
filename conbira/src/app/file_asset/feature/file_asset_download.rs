@@ -13,8 +13,11 @@ impl UseCase {
         &self,
         id: uuid::Uuid,
     ) -> crate::Result<crate::app::file_asset::service::DownloadTicket> {
-        let mut conn = self.db.conn_here(crate::here!()).await?;
-        self.service.prepare_download(&mut conn.handle(), id).await
+        self.db
+            .with_conn_here(crate::here!(), async |handle| {
+                self.service.prepare_download(handle, id).await
+            })
+            .await
     }
 }
 

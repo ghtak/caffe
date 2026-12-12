@@ -8,20 +8,24 @@ pub struct UseCase {
 impl UseCase {
     pub fn new(db: Arc<Database>) -> Self { Self { db } }
     pub async fn execute(&self, role_id: i64, permission_id: i64) -> crate::Result<()> {
-        let mut connection = self.db.conn_here(crate::here!()).await?;
-        if !crate::app::rbac::repository::role_permission::delete(
-            &mut connection.handle(),
-            role_id,
-            permission_id,
-        )
-        .await?
-        {
-            return Err(
-                crate::Error::new(crate::Code::NotFound, "Role permission not found")
-                    .at(crate::here!()),
-            );
-        }
-        Ok(())
+        self.db
+            .with_conn_here(crate::here!(), async |handle| {
+                if !crate::app::rbac::repository::role_permission::delete(
+                    handle,
+                    role_id,
+                    permission_id,
+                )
+                .await?
+                {
+                    return Err(crate::Error::new(
+                        crate::Code::NotFound,
+                        "Role permission not found",
+                    )
+                    .at(crate::here!()));
+                }
+                Ok(())
+            })
+            .await
     }
 }
 

@@ -8,12 +8,16 @@ pub struct UseCase {
 impl UseCase {
     pub fn new(db: Arc<Database>) -> Self { Self { db } }
     pub async fn execute(&self, role_id: i64) -> crate::Result<crate::app::rbac::entity::Role> {
-        let mut connection = self.db.conn_here(crate::here!()).await?;
-        crate::app::rbac::repository::role::find_by_id(&mut connection.handle(), role_id)
-            .await?
-            .ok_or_else(|| {
-                crate::Error::new(crate::Code::NotFound, "Role not found").at(crate::here!())
+        self.db
+            .with_conn_here(crate::here!(), async |handle| {
+                crate::app::rbac::repository::role::find_by_id(handle, role_id)
+                    .await?
+                    .ok_or_else(|| {
+                        crate::Error::new(crate::Code::NotFound, "Role not found")
+                            .at(crate::here!())
+                    })
             })
+            .await
     }
 }
 

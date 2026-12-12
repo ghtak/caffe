@@ -10,8 +10,11 @@ pub struct UseCase {
 impl UseCase {
     pub fn new(db: Arc<Database>, service: Arc<FileAssetService>) -> Self { Self { db, service } }
     pub async fn execute(&self, id: uuid::Uuid) -> crate::Result<()> {
-        let mut conn = self.db.conn_here(crate::here!()).await?;
-        self.service.delete(&mut conn.handle(), id).await
+        self.db
+            .with_conn_here(crate::here!(), async |handle| {
+                self.service.delete(handle, id).await
+            })
+            .await
     }
 }
 

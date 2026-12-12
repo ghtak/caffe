@@ -1,4 +1,4 @@
-use conbira::app::db::TxExt as _;
+use conbira::app::db::DatabaseExt as _;
 use conbira::app_config::{ConfigService, Protection};
 use conbira::config::component::Component;
 use conbira::error::ResultExt as _;
@@ -44,18 +44,16 @@ async fn connect(options: &conbira::option::Options) -> Result<(Database<Postgre
 
 pub async fn dek(options: &conbira::option::Options, command: &DekCommand) -> Result<()> {
     let (db, deks) = connect(options).await?;
-    let mut conn = db
-        .conn()
-        .await
-        .map_err_internal("Failed to get database connection", conbira::here!())?;
-    match command {
-        DekCommand::Generate { id, description } => {
-            deks.create(&mut conn.handle(), id, description.as_deref())
-                .await?;
-            println!("Created DEK: {id}");
+    db.with_conn_here(conbira::here!(), async |handle| {
+        match command {
+            DekCommand::Generate { id, description } => {
+                deks.create(handle, id, description.as_deref()).await?;
+                println!("Created DEK: {id}");
+            }
         }
-    }
-    Ok(())
+        Ok(())
+    })
+    .await
 }
 
 pub async fn config(options: &conbira::option::Options, command: &ConfigCommand) -> Result<()> {
@@ -111,21 +109,18 @@ pub async fn config(options: &conbira::option::Options, command: &ConfigCommand)
                 component.validate(&value)?;
                 values.push((name, value, encrypted));
             }
-            let mut tx = db
-                .tx()
-                .await
-                .map_err_internal("Failed to begin transaction", conbira::here!())?;
-            for (name, value, encrypted) in &values {
-                let protection = if *encrypted {
-                    Protection::Encrypted(dek_id.as_deref().expect("DEK checked"))
-                } else {
-                    Protection::Plain
-                };
-                service
-                    .save(&mut tx.handle(), name, value, protection)
-                    .await?;
-            }
-            tx.commit_here(conbira::here!()).await?;
+            db.with_tx_here(conbira::here!(), async |handle| {
+                for (name, value, encrypted) in &values {
+                    let protection = if *encrypted {
+                        Protection::Encrypted(dek_id.as_deref().expect("DEK checked"))
+                    } else {
+                        Protection::Plain
+                    };
+                    service.save(handle, name, value, protection).await?;
+                }
+                Ok(())
+            })
+            .await?;
             for (name, _, _) in values {
                 println!("Applied configuration: {name}");
             }
@@ -142,14 +137,14 @@ pub async fn config(options: &conbira::option::Options, command: &ConfigCommand)
                 )
                 .at(conbira::here!()));
             }
-            let mut conn = db
-                .conn()
-                .await
-                .map_err_internal("Failed to get database connection", conbira::here!())?;
-            let value = service.get(&mut conn.handle(), key).await?.ok_or_else(|| {
-                Error::new(Code::NotFound, "Configuration not found").at(conbira::here!())
-            })?;
-            print!("{}", *value);
+            db.with_conn_here(conbira::here!(), async |handle| {
+                let value = service.get(handle, key).await?.ok_or_else(|| {
+                    Error::new(Code::NotFound, "Configuration not found").at(conbira::here!())
+                })?;
+                print!("{}", *value);
+                Ok(())
+            })
+            .await?;
         }
     }
     Ok(())

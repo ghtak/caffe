@@ -15,10 +15,12 @@ pub struct UseCase {
 impl UseCase {
     pub fn new(db: Arc<Database>) -> Self { Self { db } }
     pub async fn execute(&self, command: Command) -> crate::Result<Sample> {
-        let mut connection = self.db.conn_here(crate::here!()).await?;
-        let mut handle = connection.handle();
-        let sample = NewSample { name: command.name };
-        repository::insert(&mut handle, &sample).await
+        self.db
+            .with_conn_here(crate::here!(), async |handle| {
+                let sample = NewSample { name: command.name };
+                repository::insert(handle, &sample).await
+            })
+            .await
     }
 }
 

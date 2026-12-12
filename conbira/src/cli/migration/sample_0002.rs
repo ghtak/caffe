@@ -20,18 +20,21 @@ impl Migration for InsertSamples {
         database: &'a Database<Postgres>,
     ) -> Pin<Box<dyn Future<Output = conbira::Result<()>> + Send + 'a>> {
         Box::pin(async move {
-            let mut connection = database.conn_here(conbira::here!()).await?;
-            sqlx::query(
-                "INSERT INTO conbira_sample (name)
+            database
+                .with_conn_here(conbira::here!(), async |handle| {
+                    sqlx::query(
+                        "INSERT INTO conbira_sample (name)
                  SELECT 'sample ' || n FROM generate_series(1, 10) AS n
                  WHERE NOT EXISTS (
                      SELECT 1 FROM conbira_sample WHERE name = 'sample ' || n
                  )",
-            )
-            .execute(connection.handle().conn())
-            .await
-            .map_err_internal("Failed to insert sample data", conbira::here!())?;
-            Ok(())
+                    )
+                    .execute(handle.conn())
+                    .await
+                    .map_err_internal("Failed to insert sample data", conbira::here!())?;
+                    Ok(())
+                })
+                .await
         })
     }
 }

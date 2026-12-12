@@ -27,21 +27,24 @@ impl UseCase {
     pub fn new(db: Arc<Database>) -> Self { Self { db } }
 
     pub async fn execute(&self, query: Query) -> crate::Result<Output> {
-        let mut connection = self.db.conn_here(crate::here!()).await?;
-        let mut items = user::search(
-            &mut connection.handle(),
-            &user::Criteria {
-                name: trim_nonempty(query.name.as_deref()),
-                email: trim_nonempty(query.email.as_deref()),
-                status: query.status,
-                limit: i64::from(query.page_size) + 1,
-                offset: i64::from(query.page - 1) * i64::from(query.page_size),
-            },
-        )
-        .await?;
-        let has_next = items.len() > query.page_size as usize;
-        items.truncate(query.page_size as usize);
-        Ok(Output { items, has_next })
+        self.db
+            .with_conn_here(crate::here!(), async |handle| {
+                let mut items = user::search(
+                    handle,
+                    &user::Criteria {
+                        name: trim_nonempty(query.name.as_deref()),
+                        email: trim_nonempty(query.email.as_deref()),
+                        status: query.status,
+                        limit: i64::from(query.page_size) + 1,
+                        offset: i64::from(query.page - 1) * i64::from(query.page_size),
+                    },
+                )
+                .await?;
+                let has_next = items.len() > query.page_size as usize;
+                items.truncate(query.page_size as usize);
+                Ok(Output { items, has_next })
+            })
+            .await
     }
 }
 

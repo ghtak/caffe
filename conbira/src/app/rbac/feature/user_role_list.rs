@@ -11,17 +11,18 @@ impl UseCase {
         &self,
         user_id: i64,
     ) -> crate::Result<Vec<crate::app::rbac::entity::Role>> {
-        let mut connection = self.db.conn_here(crate::here!()).await?;
-        let mut handle = connection.handle();
-        if crate::app::auth::repository::user::find_by_id(&mut handle, user_id)
-            .await?
-            .is_none()
-        {
-            return Err(
-                crate::Error::new(crate::Code::NotFound, "User not found").at(crate::here!())
-            );
-        }
-        crate::app::rbac::repository::user_role::list_by_user_id(&mut handle, user_id).await
+        self.db
+            .with_conn_here(crate::here!(), async |handle| {
+                if crate::app::auth::repository::user::find_by_id(handle, user_id)
+                    .await?
+                    .is_none()
+                {
+                    return Err(crate::Error::new(crate::Code::NotFound, "User not found")
+                        .at(crate::here!()));
+                }
+                crate::app::rbac::repository::user_role::list_by_user_id(handle, user_id).await
+            })
+            .await
     }
 }
 

@@ -29,19 +29,22 @@ impl UseCase {
             );
         }
         let offset = i64::from(query.page - 1) * i64::from(query.page_size);
-        let mut connection = self.db.conn_here(crate::here!()).await?;
-        let mut items = repository::search(
-            &mut connection.handle(),
-            &repository::Criteria {
-                name: query.name.as_deref(),
-                limit: i64::from(query.page_size) + 1,
-                offset,
-            },
-        )
-        .await?;
-        let has_next = items.len() > query.page_size as usize;
-        items.truncate(query.page_size as usize);
-        Ok(Output { items, has_next })
+        self.db
+            .with_conn_here(crate::here!(), async |handle| {
+                let mut items = repository::search(
+                    handle,
+                    &repository::Criteria {
+                        name: query.name.as_deref(),
+                        limit: i64::from(query.page_size) + 1,
+                        offset,
+                    },
+                )
+                .await?;
+                let has_next = items.len() > query.page_size as usize;
+                items.truncate(query.page_size as usize);
+                Ok(Output { items, has_next })
+            })
+            .await
     }
 }
 

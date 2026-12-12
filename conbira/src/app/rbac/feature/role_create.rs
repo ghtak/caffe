@@ -11,8 +11,11 @@ impl UseCase {
         &self,
         command: crate::app::rbac::repository::role::NewRole,
     ) -> crate::Result<crate::app::rbac::entity::Role> {
-        let mut connection = self.db.conn_here(crate::here!()).await?;
-        crate::app::rbac::repository::role::insert(&mut connection.handle(), &command).await
+        self.db
+            .with_conn_here(crate::here!(), async |handle| {
+                crate::app::rbac::repository::role::insert(handle, &command).await
+            })
+            .await
     }
 }
 

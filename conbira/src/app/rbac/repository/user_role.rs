@@ -4,26 +4,33 @@ use crate::app::rbac::entity::Role;
 use crate::error::ResultExt as _;
 
 pub async fn insert(handle: &mut Handle<'_>, user_id: i64, role_id: i64) -> Result<()> {
-    sqlx::query("INSERT INTO conbira_rbac_user_roles (user_id, role_id) VALUES ($1, $2)")
-        .bind(user_id)
-        .bind(role_id)
-        .execute(handle.conn())
-        .await
-        .map_err(|error| {
-            let code = error.as_database_error();
-            let (kind, message) = if code.is_some_and(|e| e.is_unique_violation()) {
-                (crate::Code::InvalidRequest, "User already has role")
-            } else if code.is_some_and(|e| e.is_foreign_key_violation()) {
-                (crate::Code::NotFound, "User or role not found")
-            } else {
-                return crate::Error::internal("Failed to insert user_role")
-                    .at(crate::here!())
-                    .cause(error);
-            };
-            crate::Error::new(kind, message)
+    insert_many(handle, user_id, &[role_id]).await
+}
+
+pub async fn insert_many(handle: &mut Handle<'_>, user_id: i64, role_ids: &[i64]) -> Result<()> {
+    sqlx::query(
+        "INSERT INTO conbira_rbac_user_roles (user_id, role_id)
+         SELECT $1, role_id FROM unnest($2::bigint[]) AS roles(role_id)",
+    )
+    .bind(user_id)
+    .bind(role_ids)
+    .execute(handle.conn())
+    .await
+    .map_err(|error| {
+        let code = error.as_database_error();
+        let (kind, message) = if code.is_some_and(|e| e.is_unique_violation()) {
+            (crate::Code::InvalidRequest, "User already has role")
+        } else if code.is_some_and(|e| e.is_foreign_key_violation()) {
+            (crate::Code::NotFound, "User or role not found")
+        } else {
+            return crate::Error::internal("Failed to insert user_role")
                 .at(crate::here!())
-                .cause(error)
-        })?;
+                .cause(error);
+        };
+        crate::Error::new(kind, message)
+            .at(crate::here!())
+            .cause(error)
+    })?;
     Ok(())
 }
 

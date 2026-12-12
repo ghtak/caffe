@@ -8,14 +8,17 @@ pub struct UseCase {
 impl UseCase {
     pub fn new(db: Arc<Database>) -> Self { Self { db } }
     pub async fn execute(&self, role_id: i64, permission_id: i64) -> crate::Result<()> {
-        let mut connection = self.db.conn_here(crate::here!()).await?;
-        crate::app::rbac::repository::role_permission::insert(
-            &mut connection.handle(),
-            role_id,
-            permission_id,
-        )
-        .await?;
-        Ok(())
+        self.db
+            .with_conn_here(crate::here!(), async |handle| {
+                crate::app::rbac::repository::role_permission::insert(
+                    handle,
+                    role_id,
+                    permission_id,
+                )
+                .await?;
+                Ok(())
+            })
+            .await
     }
 }
 
