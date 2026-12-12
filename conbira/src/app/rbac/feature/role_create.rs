@@ -1,38 +1,46 @@
-pub mod endpoint {
-    use std::sync::Arc;
+use std::sync::Arc;
 
+use crate::app::DatabaseExt as _;
+use crate::app::db::Database;
+#[derive(Clone)]
+pub struct UseCase {
+    db: Arc<Database>,
+}
+impl UseCase {
+    pub fn new(db: Arc<Database>) -> Self { Self { db } }
+    pub async fn execute(
+        &self,
+        command: crate::app::rbac::repository::role::NewRole,
+    ) -> crate::Result<crate::app::rbac::entity::Role> {
+        let mut connection = self.db.acquire_conn(crate::here!()).await?;
+        crate::app::rbac::repository::role::insert(&mut connection.handle(), &command).await
+    }
+}
+
+pub mod endpoint {
     use axum::extract::State;
-    use espr_derive::Validate;
-    use serde::Deserialize;
 
     use crate::app::auth::claims::UserClaims;
     use crate::app::http::extract::ApiJson;
     use crate::app::http::response::ApiResult;
-    use crate::app::rbac::entity::Role;
-    use crate::app::rbac::repository::role::{self, NewRole};
-    use crate::app::{Container, DatabaseExt as _};
-
-    #[derive(Debug, Deserialize, Validate)]
+    #[derive(Debug, serde::Deserialize, espr_derive::Validate)]
     pub struct RequestBody {
         pub code: String,
         pub name: String,
         pub description: String,
     }
-
-    pub type ResponseData = Role;
-
+    pub type ResponseData = crate::app::rbac::entity::Role;
     pub async fn handler(
-        State(container): State<Arc<Container>>,
+        State(usecase): State<super::UseCase>,
         claims: UserClaims,
         ApiJson(request): ApiJson<RequestBody>,
     ) -> ApiResult<ResponseData> {
         claims.require_permission("rbac.role.manage", crate::here!())?;
-        let mut connection = container.db.acquire_conn(crate::here!()).await?;
-        let value = NewRole {
+        let command = crate::app::rbac::repository::role::NewRole {
             code: request.code,
             name: request.name,
             description: request.description,
         };
-        Ok((role::insert(&mut connection.handle(), &value).await?).into())
+        Ok(usecase.execute(command).await?.into())
     }
 }

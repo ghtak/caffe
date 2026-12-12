@@ -1,25 +1,20 @@
-pub mod endpoint {
-    use std::sync::Arc;
+use std::sync::Arc;
 
-    use axum::extract::State;
-    use uuid::Uuid;
-
-    use crate::app::auth::claims::UserClaims;
-    use crate::app::file_asset::service::FileAssetStatus;
-    use crate::app::http::extract::ApiPath;
-    use crate::app::http::response::{ApiResponse, ApiResult};
-    use crate::app::{Container, DatabaseExt as _};
-    use crate::{Code, Error};
-
-    pub async fn handler(
-        State(container): State<Arc<Container>>,
-        caller: UserClaims,
-        ApiPath(id): ApiPath<Uuid>,
-    ) -> ApiResult<()> {
-        caller.require_permission("file_asset.manage", crate::here!())?;
-        let mut conn = container.db.acquire_conn(crate::here!()).await?;
-        if !container
-            .file_asset_service
+use crate::app::DatabaseExt as _;
+use crate::app::db::Database;
+use crate::app::file_asset::service::FileAssetService;
+#[derive(Clone)]
+pub struct UseCase {
+    db: Arc<Database>,
+    service: Arc<FileAssetService>,
+}
+impl UseCase {
+    pub fn new(db: Arc<Database>, service: Arc<FileAssetService>) -> Self { Self { db, service } }
+    pub async fn execute(&self, id: uuid::Uuid) -> crate::Result<()> {
+        use crate::app::file_asset::service::FileAssetStatus;
+        let mut conn = self.db.acquire_conn(crate::here!()).await?;
+        if !self
+            .service
             .change_status(
                 &mut conn.handle(),
                 id,
@@ -28,12 +23,29 @@ pub mod endpoint {
             )
             .await?
         {
-            return Err(
-                Error::new(Code::InvalidRequest, "File asset is missing or not pending")
-                    .at(crate::here!())
-                    .into(),
-            );
+            return Err(crate::Error::new(
+                crate::Code::InvalidRequest,
+                "File asset is missing or not pending",
+            )
+            .at(crate::here!()));
         }
+        Ok(())
+    }
+}
+
+pub mod endpoint {
+    use axum::extract::State;
+
+    use crate::app::auth::claims::UserClaims;
+    use crate::app::http::extract::ApiPath;
+    use crate::app::http::response::{ApiResponse, ApiResult};
+    pub async fn handler(
+        State(usecase): State<super::UseCase>,
+        caller: UserClaims,
+        ApiPath(id): ApiPath<uuid::Uuid>,
+    ) -> ApiResult<()> {
+        caller.require_permission("file_asset.manage", crate::here!())?;
+        usecase.execute(id).await?;
         Ok(ApiResponse::empty())
     }
 }

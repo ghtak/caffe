@@ -10,8 +10,8 @@ description: Explore Rust definitions, callers, callees, and change impact in Ca
 ## 검색어 선택
 
 - 구체적인 타입이나 함수 이름을 알면 `codegraph query TokenService --kind struct --limit 5`처럼 정의 후보를 찾는다.
-- 기능명만 알면 `rg --files <크레이트>/src` 결과를 기능명으로 좁힌다. `conbira`의 인라인 `endpoint`와 `usecase`는 해당 기능 파일에서 확인한다.
-- `espr::jwt::Config`처럼 Rust 경로를 알면 `mod`, `use`, 별칭, `pub use`를 따라 실제 정의 파일을 찾는다. `Config`, `Error`, `new`, `handler`, `execute`처럼 반복되는 이름은 `--file`과 함께 조회한다. 인라인 모듈의 `usecase::execute`는 정의 파일과 `execute`를 전달한다.
+- 기능명만 알면 `rg --files <크레이트>/src` 결과를 기능명으로 좁힌다. `conbira`의 `UseCase::execute`와 `endpoint::handler`는 `feature/<action>.rs`에서 찾는다. 생성과 Axum 상태 추출은 도메인 `usecase.rs`의 `<Domain>UseCases::new`와 `FromRef`, 상위 조립은 `app/container.rs`에서 확인한다.
+- `espr::jwt::Config`처럼 Rust 경로를 알면 `mod`, `use`, 별칭, `pub use`를 따라 실제 정의 파일을 찾는다. `Config`, `Error`, `UseCase`, `new`, `handler`, `execute`처럼 반복되는 이름은 `--file`과 함께 조회한다. 메서드는 정의 파일과 메서드 이름만 전달한다.
 
 ```sh
 codegraph node Config --file espr/src/jwt.rs

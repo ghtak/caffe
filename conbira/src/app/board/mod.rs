@@ -2,6 +2,7 @@ pub mod entity;
 mod feature;
 pub mod repository;
 mod service;
+pub mod usecase;
 
 pub fn router() -> axum::Router<std::sync::Arc<crate::app::Container>> {
     axum::Router::new()

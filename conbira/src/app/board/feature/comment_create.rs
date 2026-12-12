@@ -1,9 +1,48 @@
-pub mod endpoint {
-    use std::sync::Arc;
+use std::sync::Arc;
 
+use crate::app::DatabaseExt as _;
+use crate::app::board::entity::Comment;
+use crate::app::board::repository::{comment, post};
+use crate::app::container::db::Database;
+use crate::error::ResultExt as _;
+use crate::{Code, Error};
+
+#[derive(Clone)]
+pub struct UseCase {
+    db: Arc<Database>,
+}
+impl UseCase {
+    pub fn new(db: Arc<Database>) -> Self { Self { db } }
+    pub async fn execute(
+        &self,
+        post_id: i64,
+        parent_id: Option<i64>,
+        author_id: i64,
+        content: &str,
+    ) -> crate::Result<Comment> {
+        let mut tx = self.db.begin_tx(crate::here!()).await?;
+        if !post::increment_comment_count(&mut tx.handle(), post_id).await? {
+            return Err(Error::new(Code::NotFound, "Post not found").at(crate::here!()));
+        }
+        if let Some(parent_id) = parent_id
+            && !comment::is_active_root(&mut tx.handle(), post_id, parent_id).await?
+        {
+            return Err(
+                Error::new(Code::InvalidRequest, "Invalid parent comment").at(crate::here!())
+            );
+        }
+        let created =
+            comment::insert(&mut tx.handle(), post_id, parent_id, author_id, content).await?;
+        tx.commit()
+            .await
+            .map_err_internal("Failed to commit comment creation", crate::here!())?;
+        Ok(created)
+    }
+}
+
+pub mod endpoint {
     use axum::extract::State;
 
-    use crate::app::Container;
     use crate::app::auth::claims::UserClaims;
     use crate::app::board::entity::Comment;
     use crate::app::http::extract::{ApiJson, ApiPath};
@@ -31,55 +70,15 @@ pub mod endpoint {
     }
 
     pub async fn handler(
-        State(container): State<Arc<Container>>,
+        State(usecase): State<super::UseCase>,
         caller: UserClaims,
         ApiPath(post_id): ApiPath<i64>,
         ApiJson(request): ApiJson<RequestBody>,
     ) -> ApiResult<Comment> {
-        Ok(super::usecase::execute(
-            &container.db,
-            post_id,
-            request.parent_id,
-            caller.id,
-            &request.content,
-        )
-        .await?
-        .into())
-    }
-}
-
-pub mod usecase {
-    use crate::app::DatabaseExt as _;
-    use crate::app::board::entity::Comment;
-    use crate::app::board::repository::{comment, post};
-    use crate::app::container::db::Database;
-    use crate::error::ResultExt as _;
-    use crate::{Code, Error};
-
-    pub async fn execute(
-        db: &Database,
-        post_id: i64,
-        parent_id: Option<i64>,
-        author_id: i64,
-        content: &str,
-    ) -> crate::Result<Comment> {
-        let mut tx = db.begin_tx(crate::here!()).await?;
-        if !post::increment_comment_count(&mut tx.handle(), post_id).await? {
-            return Err(Error::new(Code::NotFound, "Post not found").at(crate::here!()));
-        }
-        if let Some(parent_id) = parent_id
-            && !comment::is_active_root(&mut tx.handle(), post_id, parent_id).await?
-        {
-            return Err(
-                Error::new(Code::InvalidRequest, "Invalid parent comment").at(crate::here!())
-            );
-        }
-        let created =
-            comment::insert(&mut tx.handle(), post_id, parent_id, author_id, content).await?;
-        tx.commit()
-            .await
-            .map_err_internal("Failed to commit comment creation", crate::here!())?;
-        Ok(created)
+        Ok(usecase
+            .execute(post_id, request.parent_id, caller.id, &request.content)
+            .await?
+            .into())
     }
 }
 

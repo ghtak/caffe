@@ -1,95 +1,41 @@
-// CLI에서도 사용하므로 예외적으로 endpoint 모듈 밖에 둔다.
-#[derive(serde::Deserialize)]
-pub struct Input {
+use std::sync::Arc;
+
+use crate::app::DatabaseExt as _;
+use crate::app::auth::entity::{Provider, UserInfo};
+use crate::app::auth::repository::{identity, user};
+use crate::app::auth::service::password_hash::PasswordHashService;
+use crate::app::container::db::Database;
+use crate::app::rbac::repository::{role, user_role};
+use crate::error::ResultExt as _;
+
+pub struct Command {
     pub nickname: String,
     pub email: String,
     pub password: String,
+    pub role_codes: Vec<String>,
+    pub status: crate::app::auth::entity::UserStatus,
 }
 
-impl espr::validate::Validate for Input {
-    type Error = crate::Error;
-
-    fn validate(&self) -> crate::Result<()> {
-        if self.nickname.trim().is_empty()
-            || self.email.trim().is_empty()
-            || self.password.is_empty()
-        {
-            return Err(crate::Error::new(
-                crate::Code::InvalidRequest,
-                "Nickname, email and password are required",
-            )
-            .at(crate::here!()));
-        }
-        Ok(())
-    }
+#[derive(Clone)]
+pub struct UseCase {
+    db: Arc<Database>,
+    password_hasher: Arc<PasswordHashService>,
 }
 
-impl From<Input> for usecase::Command {
-    fn from(request: Input) -> Self {
+impl UseCase {
+    pub fn new(db: Arc<Database>, password_hasher: Arc<PasswordHashService>) -> Self {
         Self {
-            nickname: request.nickname,
-            email: request.email,
-            password: request.password,
-            role_codes: Vec::new(),
-            status: crate::app::auth::entity::UserStatus::Registered,
+            db,
+            password_hasher,
         }
     }
-}
 
-pub mod endpoint {
-    use std::sync::Arc;
-
-    use axum::extract::State;
-
-    use crate::app::Container;
-    use crate::app::auth::entity::UserInfo;
-    use crate::app::http::extract::ApiJson;
-    use crate::app::http::response::ApiResult;
-
-    pub type RequestBody = super::Input;
-
-    pub type ResponseData = UserInfo;
-
-    pub async fn handler(
-        State(container): State<Arc<Container>>,
-        ApiJson(request): ApiJson<RequestBody>,
-    ) -> ApiResult<ResponseData> {
-        let mut command: super::usecase::Command = request.into();
-        command.role_codes = vec!["user".to_owned()];
-        let user =
-            super::usecase::execute(&container.db, &container.password_hash_service, command)
-                .await?;
-        Ok(user.into())
-    }
-}
-
-pub mod usecase {
-    use crate::app::DatabaseExt as _;
-    use crate::app::auth::entity::{Provider, UserInfo};
-    use crate::app::auth::repository::{identity, user};
-    use crate::app::auth::service::password_hash::PasswordHashService;
-    use crate::app::container::db::Database;
-    use crate::app::rbac::repository::{role, user_role};
-    use crate::error::ResultExt as _;
-
-    pub struct Command {
-        pub nickname: String,
-        pub email: String,
-        pub password: String,
-        pub role_codes: Vec<String>,
-        pub status: crate::app::auth::entity::UserStatus,
-    }
-
-    pub async fn execute(
-        db: &Database,
-        password_hasher: &PasswordHashService,
-        command: Command,
-    ) -> crate::Result<UserInfo> {
+    pub async fn execute(&self, command: Command) -> crate::Result<UserInfo> {
         let nickname = command.nickname.trim().to_owned();
         let email = command.email.trim().to_ascii_lowercase();
-        let password_hash = password_hasher.hash(command.password).await?;
+        let password_hash = self.password_hasher.hash(command.password).await?;
 
-        let mut tx = db.begin_tx(crate::here!()).await?;
+        let mut tx = self.db.begin_tx(crate::here!()).await?;
         let mut handle = tx.handle();
         let user = user::insert(
             &mut handle,
@@ -123,24 +69,81 @@ pub mod usecase {
             created_at: user.created_at,
         })
     }
+}
 
-    async fn assign_roles(
-        handle: &mut crate::app::db::Handle<'_>,
-        user_id: i64,
-        role_codes: &[String],
-    ) -> crate::Result<()> {
-        let mut seen = std::collections::HashSet::new();
-        for code in role_codes {
-            if !seen.insert(code) {
-                continue;
-            }
-            let role = role::find_by_code(handle, code).await?.ok_or_else(|| {
-                crate::Error::new(crate::Code::NotFound, format!("Role not found: {code}"))
-                    .at(crate::here!())
-            })?;
-            user_role::insert(handle, user_id, role.id).await?;
+async fn assign_roles(
+    handle: &mut crate::app::db::Handle<'_>,
+    user_id: i64,
+    role_codes: &[String],
+) -> crate::Result<()> {
+    let mut seen = std::collections::HashSet::new();
+    for code in role_codes {
+        if !seen.insert(code) {
+            continue;
         }
-        Ok(())
+        let role = role::find_by_code(handle, code).await?.ok_or_else(|| {
+            crate::Error::new(crate::Code::NotFound, format!("Role not found: {code}"))
+                .at(crate::here!())
+        })?;
+        user_role::insert(handle, user_id, role.id).await?;
+    }
+    Ok(())
+}
+
+pub mod endpoint {
+    use axum::extract::State;
+
+    use crate::app::auth::entity::UserInfo;
+    use crate::app::http::extract::ApiJson;
+    use crate::app::http::response::ApiResult;
+
+    #[derive(serde::Deserialize)]
+    pub struct RequestBody {
+        pub nickname: String,
+        pub email: String,
+        pub password: String,
+    }
+
+    impl espr::validate::Validate for RequestBody {
+        type Error = crate::Error;
+
+        fn validate(&self) -> crate::Result<()> {
+            if self.nickname.trim().is_empty()
+                || self.email.trim().is_empty()
+                || self.password.is_empty()
+            {
+                return Err(crate::Error::new(
+                    crate::Code::InvalidRequest,
+                    "Nickname, email and password are required",
+                )
+                .at(crate::here!()));
+            }
+            Ok(())
+        }
+    }
+
+    impl From<RequestBody> for super::Command {
+        fn from(request: RequestBody) -> Self {
+            Self {
+                nickname: request.nickname,
+                email: request.email,
+                password: request.password,
+                role_codes: Vec::new(),
+                status: crate::app::auth::entity::UserStatus::Registered,
+            }
+        }
+    }
+
+    pub type ResponseData = UserInfo;
+
+    pub async fn handler(
+        State(create_user): State<super::UseCase>,
+        ApiJson(request): ApiJson<RequestBody>,
+    ) -> ApiResult<ResponseData> {
+        let mut command: super::Command = request.into();
+        command.role_codes = vec!["user".to_owned()];
+        let user = create_user.execute(command).await?;
+        Ok(user.into())
     }
 }
 
@@ -152,9 +155,8 @@ mod tests {
         use espr::hash::PasswordHasher as _;
         use espr::validate::Validate as _;
 
-        use super::super::Input;
         use super::super::endpoint::RequestBody;
-        use super::super::usecase::{Command, execute};
+        use super::super::{Command, UseCase};
         use crate::app::auth::entity::{Provider, UserStatus};
         use crate::app::auth::repository::identity;
         use crate::app::container::db::Database;
@@ -166,7 +168,7 @@ mod tests {
                 ("user", "  ", "password"),
                 ("user", "user@example.com", ""),
             ] {
-                let request = Input {
+                let request = RequestBody {
                     nickname: nickname.into(),
                     email: email.into(),
                     password: password.into(),
@@ -176,7 +178,7 @@ mod tests {
                     matches!(request.validate(), Err(error) if error.code == crate::Code::InvalidRequest)
                 );
             }
-            let request = Input {
+            let request = RequestBody {
                 nickname: "user".into(),
                 email: "user@example.com".into(),
                 password: "password".into(),
@@ -200,7 +202,7 @@ mod tests {
         ) -> anyhow::Result<(
             Arc<Database>,
             Arc<espr::hash::argon2::Hasher>,
-            crate::app::auth::service::password_hash::PasswordHashService,
+            Arc<crate::app::auth::service::password_hash::PasswordHashService>,
         )> {
             let db = Arc::clone(&context.db);
             let hasher = Arc::new(espr::hash::argon2::Hasher::new(&Default::default())?);
@@ -212,25 +214,51 @@ mod tests {
                         wait_timeout_seconds: 5,
                     },
                 )?;
-            Ok((db, hasher, password_service))
+            Ok((db, hasher, Arc::new(password_service)))
+        }
+
+        #[tokio::test]
+        async fn http_uses_registered_status_and_user_role() -> anyhow::Result<()> {
+            use axum::body::{Body, to_bytes};
+            use axum::http::{Request, StatusCode, header};
+            use tower::ServiceExt as _;
+
+            crate::test_support::TestContext::run(4, |context| async move {
+                let container = Arc::new(context.container().await?);
+                let router = crate::app::http::router(Arc::clone(&container))?;
+                let response = router.oneshot(
+                    Request::post("/api/auth/users/local")
+                        .header(header::CONTENT_TYPE, "application/json")
+                        .body(Body::from(r#"{"nickname":" Alice ","email":" Alice@Example.com ","password":"secret","status":"active","role_codes":["admin"]}"#))?
+                ).await?;
+                assert_eq!(response.status(), StatusCode::OK);
+                let body: serde_json::Value = serde_json::from_slice(&to_bytes(response.into_body(), 4096).await?)?;
+                assert_eq!(body["code"], "OK");
+                assert_eq!(body["data"]["status"], "registered");
+                assert_eq!(body["data"]["nickname"], "Alice");
+                assert_eq!(body["data"]["email"], "alice@example.com");
+                let id = body["data"]["id"].as_i64().unwrap();
+                let mut connection = container.db.conn().await?;
+                let roles = crate::app::rbac::repository::user_role::list_by_user_id(&mut connection.handle(), id).await?;
+                assert_eq!(roles.len(), 1);
+                assert_eq!(roles[0].code, "user");
+                Ok(())
+            }).await
         }
 
         #[tokio::test]
         async fn creates_local_user_with_hash_and_distinct_roles() -> anyhow::Result<()> {
             crate::test_support::TestContext::run(4, move |context| async move {
                 let (db, hasher, password_service) = setup(&context).await?;
-                let result = execute(
-                    &db,
-                    &password_service,
-                    Command {
+                let result = UseCase::new(Arc::clone(&db), password_service)
+                    .execute(Command {
                         nickname: "Alice".into(),
                         email: " Alice@Example.com ".into(),
                         password: "correct password".into(),
                         role_codes: vec!["user".into(), "admin".into(), "user".into()],
                         status: UserStatus::Active,
-                    },
-                )
-                .await?;
+                    })
+                    .await?;
 
                 let mut connection = db.conn().await?;
                 let mut handle = connection.handle();
@@ -276,32 +304,27 @@ mod tests {
         async fn duplicate_email_rolls_back_user_creation() -> anyhow::Result<()> {
             crate::test_support::TestContext::run(4, move |context| async move {
                 let (db, _, password_service) = setup(&context).await?;
-                execute(
-                    &db,
-                    &password_service,
-                    Command {
+                let create_user = UseCase::new(Arc::clone(&db), password_service);
+                create_user
+                    .execute(Command {
                         nickname: "Original".into(),
                         email: "alice@example.com".into(),
                         password: "password".into(),
                         role_codes: vec!["user".into()],
                         status: UserStatus::Registered,
-                    },
-                )
-                .await?;
+                    })
+                    .await?;
                 assert!(
-                    execute(
-                        &db,
-                        &password_service,
-                        Command {
+                    create_user
+                        .execute(Command {
                             nickname: "Duplicate".into(),
                             email: "alice@example.com".into(),
                             password: "another password".into(),
                             role_codes: vec!["user".into()],
                             status: UserStatus::Registered,
-                        }
-                    )
-                    .await
-                    .is_err()
+                        })
+                        .await
+                        .is_err()
                 );
                 let mut connection = db.conn().await?;
                 let count: i64 = sqlx::query_scalar("SELECT count(*) FROM conbira_auth_users")
@@ -318,19 +341,16 @@ mod tests {
         async fn missing_role_rolls_back_user_creation() -> anyhow::Result<()> {
             crate::test_support::TestContext::run(4, move |context| async move {
                 let (db, _, password_service) = setup(&context).await?;
-                let error = execute(
-                    &db,
-                    &password_service,
-                    Command {
+                let error = UseCase::new(Arc::clone(&db), password_service)
+                    .execute(Command {
                         nickname: "Missing role".into(),
                         email: "missing@example.com".into(),
                         password: "password".into(),
                         role_codes: vec!["user".into(), "missing".into()],
                         status: UserStatus::Registered,
-                    },
-                )
-                .await
-                .unwrap_err();
+                    })
+                    .await
+                    .unwrap_err();
                 assert_eq!(error.code, crate::Code::NotFound);
                 let mut connection = db.conn().await?;
                 let count: i64 = sqlx::query_scalar("SELECT count(*) FROM conbira_auth_users")

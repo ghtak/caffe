@@ -1,40 +1,50 @@
-pub mod endpoint {
-    use std::sync::Arc;
+use std::sync::Arc;
 
+use crate::app::DatabaseExt as _;
+use crate::app::db::Database;
+use crate::app::file_asset::service::FileAssetService;
+#[derive(Clone)]
+pub struct UseCase {
+    db: Arc<Database>,
+    service: Arc<FileAssetService>,
+}
+impl UseCase {
+    pub fn new(db: Arc<Database>, service: Arc<FileAssetService>) -> Self { Self { db, service } }
+    pub async fn execute(
+        &self,
+        command: crate::app::file_asset::service::UploadRequest,
+    ) -> crate::Result<crate::app::file_asset::service::UploadTicket> {
+        let mut conn = self.db.acquire_conn(crate::here!()).await?;
+        self.service
+            .prepare_upload(&mut conn.handle(), command)
+            .await
+    }
+}
+
+pub mod endpoint {
     use axum::extract::State;
 
     use crate::app::auth::claims::UserClaims;
-    use crate::app::file_asset::service::{UploadRequest, UploadTicket};
     use crate::app::http::extract::ApiJson;
     use crate::app::http::response::ApiResult;
-    use crate::app::{Container, DatabaseExt as _};
-
     #[derive(serde::Deserialize, espr_derive::Validate)]
     pub struct RequestBody {
         pub original_filename: String,
         pub size_bytes: i64,
         pub content_type: String,
     }
-
     pub async fn handler(
-        State(container): State<Arc<Container>>,
+        State(usecase): State<super::UseCase>,
         caller: UserClaims,
         ApiJson(body): ApiJson<RequestBody>,
-    ) -> ApiResult<UploadTicket> {
+    ) -> ApiResult<crate::app::file_asset::service::UploadTicket> {
         caller.require_permission("file_asset.manage", crate::here!())?;
-        let mut conn = container.db.acquire_conn(crate::here!()).await?;
-        let ticket = container
-            .file_asset_service
-            .prepare_upload(
-                &mut conn.handle(),
-                UploadRequest {
-                    uploaded_by: caller.id,
-                    original_filename: body.original_filename,
-                    size_bytes: body.size_bytes,
-                    content_type: body.content_type,
-                },
-            )
-            .await?;
-        Ok(ticket.into())
+        let command = crate::app::file_asset::service::UploadRequest {
+            uploaded_by: caller.id,
+            original_filename: body.original_filename,
+            size_bytes: body.size_bytes,
+            content_type: body.content_type,
+        };
+        Ok(usecase.execute(command).await?.into())
     }
 }

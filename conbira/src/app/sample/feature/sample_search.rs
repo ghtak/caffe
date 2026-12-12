@@ -1,11 +1,56 @@
-pub mod endpoint {
-    use std::sync::Arc;
+use std::sync::Arc;
 
+use crate::app::DatabaseExt as _;
+use crate::app::container::db::Database;
+use crate::app::sample::entity::Sample;
+use crate::app::sample::repository;
+use crate::{Code, Error};
+
+pub struct Query {
+    pub name: Option<String>,
+    pub page: u32,
+    pub page_size: u32,
+}
+
+pub struct Output {
+    pub items: Vec<Sample>,
+    pub has_next: bool,
+}
+
+#[derive(Clone)]
+pub struct UseCase {
+    db: Arc<Database>,
+}
+impl UseCase {
+    pub fn new(db: Arc<Database>) -> Self { Self { db } }
+    pub async fn execute(&self, query: Query) -> crate::Result<Output> {
+        if query.page == 0 || !(1..=100).contains(&query.page_size) {
+            return Err(
+                Error::new(Code::InvalidRequest, "Invalid page or page size").at(crate::here!()),
+            );
+        }
+        let offset = i64::from(query.page - 1) * i64::from(query.page_size);
+        let mut connection = self.db.acquire_conn(crate::here!()).await?;
+        let mut items = repository::search(
+            &mut connection.handle(),
+            &repository::Criteria {
+                name: query.name.as_deref(),
+                limit: i64::from(query.page_size) + 1,
+                offset,
+            },
+        )
+        .await?;
+        let has_next = items.len() > query.page_size as usize;
+        items.truncate(query.page_size as usize);
+        Ok(Output { items, has_next })
+    }
+}
+
+pub mod endpoint {
     use axum::extract::State;
     use espr_derive::Validate;
     use serde::{Deserialize, Serialize};
 
-    use crate::app::Container;
     use crate::app::http::extract::ApiQuery;
     use crate::app::http::response::ApiResult;
     use crate::app::sample::entity::Sample;
@@ -29,20 +74,18 @@ pub mod endpoint {
     }
 
     pub async fn handler(
-        State(container): State<Arc<Container>>,
+        State(usecase): State<super::UseCase>,
         ApiQuery(request): ApiQuery<RequestQuery>,
     ) -> ApiResult<ResponseData> {
         let page = request.page.unwrap_or(1);
         let page_size = request.page_size.unwrap_or(20);
-        let result = super::usecase::execute(
-            &container.db,
-            super::usecase::Query {
+        let result = usecase
+            .execute(super::Query {
                 name: request.name,
                 page,
                 page_size,
-            },
-        )
-        .await?;
+            })
+            .await?;
         Ok(ResponseData {
             items: result.items,
             page,
@@ -50,46 +93,5 @@ pub mod endpoint {
             has_next: result.has_next,
         }
         .into())
-    }
-}
-
-pub mod usecase {
-    use crate::app::DatabaseExt as _;
-    use crate::app::container::db::Database;
-    use crate::app::sample::entity::Sample;
-    use crate::app::sample::repository;
-    use crate::{Code, Error};
-
-    pub struct Query {
-        pub name: Option<String>,
-        pub page: u32,
-        pub page_size: u32,
-    }
-
-    pub struct Output {
-        pub items: Vec<Sample>,
-        pub has_next: bool,
-    }
-
-    pub async fn execute(db: &Database, query: Query) -> crate::Result<Output> {
-        if query.page == 0 || !(1..=100).contains(&query.page_size) {
-            return Err(
-                Error::new(Code::InvalidRequest, "Invalid page or page size").at(crate::here!()),
-            );
-        }
-        let offset = i64::from(query.page - 1) * i64::from(query.page_size);
-        let mut connection = db.acquire_conn(crate::here!()).await?;
-        let mut items = repository::search(
-            &mut connection.handle(),
-            &repository::Criteria {
-                name: query.name.as_deref(),
-                limit: i64::from(query.page_size) + 1,
-                offset,
-            },
-        )
-        .await?;
-        let has_next = items.len() > query.page_size as usize;
-        items.truncate(query.page_size as usize);
-        Ok(Output { items, has_next })
     }
 }

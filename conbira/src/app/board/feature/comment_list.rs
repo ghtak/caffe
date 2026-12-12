@@ -1,20 +1,34 @@
-pub mod endpoint {
-    use std::sync::Arc;
+use std::sync::Arc;
 
+use crate::app::DatabaseExt as _;
+use crate::app::db::Database;
+#[derive(Clone)]
+pub struct UseCase {
+    db: Arc<Database>,
+}
+impl UseCase {
+    pub fn new(db: Arc<Database>) -> Self { Self { db } }
+    pub async fn execute(
+        &self,
+        post_id: i64,
+    ) -> crate::Result<Vec<crate::app::board::entity::CommentSummary>> {
+        let mut conn = self.db.acquire_conn(crate::here!()).await?;
+        crate::app::board::repository::comment::list(&mut conn.handle(), post_id).await
+    }
+}
+
+pub mod endpoint {
     use axum::extract::State;
 
     use crate::app::board::entity::CommentSummary;
-    use crate::app::board::repository::comment;
     use crate::app::http::extract::ApiPath;
     use crate::app::http::response::ApiResult;
-    use crate::app::{Container, DatabaseExt as _};
 
     pub async fn handler(
-        State(container): State<Arc<Container>>,
+        State(usecase): State<super::UseCase>,
         ApiPath(post_id): ApiPath<i64>,
     ) -> ApiResult<Vec<CommentSummary>> {
-        let mut conn = container.db.acquire_conn(crate::here!()).await?;
-        Ok(comment::list(&mut conn.handle(), post_id).await?.into())
+        Ok(usecase.execute(post_id).await?.into())
     }
 }
 

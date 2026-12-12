@@ -1,17 +1,72 @@
-pub mod endpoint {
-    use std::sync::Arc;
+use std::sync::Arc;
 
+use crate::app::DatabaseExt as _;
+use crate::app::auth::entity::UserStatus;
+use crate::app::auth::repository::user::Criteria;
+use crate::app::db::Database;
+use crate::app::rbac::repository::{role, user_role};
+use crate::app::utils::trim_nonempty;
+pub struct Query {
+    pub role_id: i64,
+    pub name: Option<String>,
+    pub email: Option<String>,
+    pub status: Option<UserStatus>,
+    pub page: u32,
+    pub page_size: u32,
+}
+pub struct Output {
+    pub items: Vec<crate::app::auth::repository::user::SearchUser>,
+    pub has_next: bool,
+}
+#[derive(Clone)]
+pub struct UseCase {
+    db: Arc<Database>,
+}
+impl UseCase {
+    pub fn new(db: Arc<Database>) -> Self { Self { db } }
+    pub async fn execute(&self, query: Query) -> crate::Result<Output> {
+        if query.page == 0 || !(1..=100).contains(&query.page_size) {
+            return Err(crate::Error::new(
+                crate::Code::InvalidRequest,
+                "Invalid page or page size",
+            )
+            .at(crate::here!()));
+        }
+        let mut connection = self.db.acquire_conn(crate::here!()).await?;
+        let mut handle = connection.handle();
+        if role::find_by_id(&mut handle, query.role_id)
+            .await?
+            .is_none()
+        {
+            return Err(
+                crate::Error::new(crate::Code::NotFound, "Role not found").at(crate::here!())
+            );
+        }
+        let mut items = user_role::search_by_role_id(
+            &mut handle,
+            query.role_id,
+            &Criteria {
+                name: trim_nonempty(query.name.as_deref()),
+                email: trim_nonempty(query.email.as_deref()),
+                status: query.status,
+                limit: i64::from(query.page_size) + 1,
+                offset: i64::from(query.page - 1) * i64::from(query.page_size),
+            },
+        )
+        .await?;
+        let has_next = items.len() > query.page_size as usize;
+        items.truncate(query.page_size as usize);
+        Ok(Output { items, has_next })
+    }
+}
+
+pub mod endpoint {
     use axum::extract::State;
 
     use crate::app::auth::claims::UserClaims;
     use crate::app::auth::entity::UserStatus;
-    use crate::app::auth::repository::user::Criteria;
     use crate::app::http::extract::{ApiPath, ApiQuery};
     use crate::app::http::response::ApiResult;
-    use crate::app::rbac::repository::{role, user_role};
-    use crate::app::utils::trim_nonempty;
-    use crate::app::{Container, DatabaseExt as _};
-    use crate::{Code, Error};
 
     #[derive(Debug, serde::Deserialize, espr_derive::Validate)]
     pub struct RequestQuery {
@@ -40,7 +95,7 @@ pub mod endpoint {
     }
 
     pub async fn handler(
-        State(container): State<Arc<Container>>,
+        State(usecase): State<super::UseCase>,
         claims: UserClaims,
         ApiPath(role_id): ApiPath<i64>,
         ApiQuery(query): ApiQuery<RequestQuery>,
@@ -48,36 +103,19 @@ pub mod endpoint {
         claims.require_permissions(&["rbac.read", "auth.user.read"], crate::here!())?;
         let page = query.page.unwrap_or(1);
         let page_size = query.page_size.unwrap_or(20);
-        if page == 0 || !(1..=100).contains(&page_size) {
-            return Err(
-                Error::new(Code::InvalidRequest, "Invalid page or page size")
-                    .at(crate::here!())
-                    .into(),
-            );
-        }
-        let mut connection = container.db.acquire_conn(crate::here!()).await?;
-        let mut handle = connection.handle();
-        if role::find_by_id(&mut handle, role_id).await?.is_none() {
-            return Err(Error::new(Code::NotFound, "Role not found")
-                .at(crate::here!())
-                .into());
-        }
-        let mut users = user_role::search_by_role_id(
-            &mut handle,
-            role_id,
-            &Criteria {
-                name: trim_nonempty(query.name.as_deref()),
-                email: trim_nonempty(query.email.as_deref()),
+        let output = usecase
+            .execute(super::Query {
+                role_id,
+                name: query.name,
+                email: query.email,
                 status: query.status,
-                limit: i64::from(page_size) + 1,
-                offset: i64::from(page - 1) * i64::from(page_size),
-            },
-        )
-        .await?;
-        let has_next = users.len() > page_size as usize;
-        users.truncate(page_size as usize);
+                page,
+                page_size,
+            })
+            .await?;
         Ok(ResponseData {
-            items: users
+            items: output
+                .items
                 .into_iter()
                 .map(|user| UserDto {
                     id: user.id,
@@ -89,7 +127,7 @@ pub mod endpoint {
                 .collect(),
             page,
             page_size,
-            has_next,
+            has_next: output.has_next,
         }
         .into())
     }

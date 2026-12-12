@@ -1,26 +1,36 @@
-pub mod endpoint {
-    use std::sync::Arc;
+use std::sync::Arc;
 
+use crate::app::DatabaseExt as _;
+use crate::app::db::Database;
+use crate::app::file_asset::service::FileAssetService;
+#[derive(Clone)]
+pub struct UseCase {
+    db: Arc<Database>,
+    service: Arc<FileAssetService>,
+}
+impl UseCase {
+    pub fn new(db: Arc<Database>, service: Arc<FileAssetService>) -> Self { Self { db, service } }
+    pub async fn execute(
+        &self,
+        id: uuid::Uuid,
+    ) -> crate::Result<crate::app::file_asset::service::DownloadTicket> {
+        let mut conn = self.db.acquire_conn(crate::here!()).await?;
+        self.service.prepare_download(&mut conn.handle(), id).await
+    }
+}
+
+pub mod endpoint {
     use axum::extract::State;
-    use uuid::Uuid;
 
     use crate::app::auth::claims::UserClaims;
-    use crate::app::file_asset::service::DownloadTicket;
     use crate::app::http::extract::ApiPath;
     use crate::app::http::response::ApiResult;
-    use crate::app::{Container, DatabaseExt as _};
-
     pub async fn handler(
-        State(container): State<Arc<Container>>,
+        State(usecase): State<super::UseCase>,
         caller: UserClaims,
-        ApiPath(id): ApiPath<Uuid>,
-    ) -> ApiResult<DownloadTicket> {
+        ApiPath(id): ApiPath<uuid::Uuid>,
+    ) -> ApiResult<crate::app::file_asset::service::DownloadTicket> {
         caller.require_permission("file_asset.list.read", crate::here!())?;
-        let mut conn = container.db.acquire_conn(crate::here!()).await?;
-        Ok(container
-            .file_asset_service
-            .prepare_download(&mut conn.handle(), id)
-            .await?
-            .into())
+        Ok(usecase.execute(id).await?.into())
     }
 }

@@ -1,26 +1,39 @@
-pub mod endpoint {
-    use std::sync::Arc;
+use std::sync::Arc;
 
+use crate::app::DatabaseExt as _;
+use crate::app::db::Database;
+#[derive(Clone)]
+pub struct UseCase {
+    db: Arc<Database>,
+}
+impl UseCase {
+    pub fn new(db: Arc<Database>) -> Self { Self { db } }
+    pub async fn execute(&self, id: i64, author_id: i64) -> crate::Result<()> {
+        let mut conn = self.db.acquire_conn(crate::here!()).await?;
+        if !crate::app::board::repository::comment::delete(&mut conn.handle(), id, author_id)
+            .await?
+        {
+            return Err(
+                crate::Error::new(crate::Code::NotFound, "Comment not found").at(crate::here!()),
+            );
+        }
+        Ok(())
+    }
+}
+
+pub mod endpoint {
     use axum::extract::State;
 
     use crate::app::auth::claims::UserClaims;
-    use crate::app::board::repository::comment;
     use crate::app::http::extract::ApiPath;
     use crate::app::http::response::{ApiResponse, ApiResult};
-    use crate::app::{Container, DatabaseExt as _};
-    use crate::{Code, Error};
 
     pub async fn handler(
-        State(container): State<Arc<Container>>,
+        State(usecase): State<super::UseCase>,
         caller: UserClaims,
         ApiPath(id): ApiPath<i64>,
     ) -> ApiResult<()> {
-        let mut conn = container.db.acquire_conn(crate::here!()).await?;
-        if !comment::delete(&mut conn.handle(), id, caller.id).await? {
-            return Err(Error::new(Code::NotFound, "Comment not found")
-                .at(crate::here!())
-                .into());
-        }
+        usecase.execute(id, caller.id).await?;
         Ok(ApiResponse::empty())
     }
 }

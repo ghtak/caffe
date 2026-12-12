@@ -1,5 +1,3 @@
-use std::sync::Arc;
-
 use axum::extract::State;
 use axum::http::HeaderMap;
 use axum::response::{IntoResponse, Response};
@@ -7,12 +5,16 @@ use tower_cookies::cookie::SameSite;
 use tower_cookies::cookie::time::Duration;
 use tower_cookies::{Cookie, Cookies};
 
-use super::{user_login_google_complete, user_login_local, user_logout, user_token_refresh};
-use crate::app::Container;
+use super::{user_login_google_complete, user_login_local};
 use crate::app::auth::service::login_tokens::LoginTokens;
 use crate::app::http::extract::ApiJson;
 use crate::app::http::response::ApiResponse;
 use crate::{Code, Error};
+
+#[derive(Clone)]
+pub(crate) struct SessionConfig {
+    pub ttl_seconds: u64,
+}
 
 const COOKIE: &str = "__Host-conbira-refresh";
 
@@ -65,86 +67,59 @@ fn token_response(cookies: &Cookies, tokens: LoginTokens, ttl: u64) -> WebResult
 }
 
 pub async fn login_local(
-    State(container): State<Arc<Container>>,
+    State(usecase): State<super::user_login_local::UseCase>,
+    State(config): State<SessionConfig>,
     headers: HeaderMap,
     cookies: Cookies,
     ApiJson(request): ApiJson<user_login_local::endpoint::RequestBody>,
 ) -> WebResult {
     check_request(&headers)?;
-    let tokens = user_login_local::usecase::execute(
-        &container.db,
-        &container.password_hash_service,
-        &container.dummy_password_hash,
-        &container.jwt_token_service,
-        &container.refresh_token_service,
-        user_login_local::usecase::Command {
+    let tokens = usecase
+        .execute(user_login_local::Command {
             email: request.email,
             password: request.password,
-        },
-    )
-    .await?;
-    token_response(
-        &cookies,
-        tokens,
-        container.config.auth.refresh_token.ttl_seconds,
-    )
+        })
+        .await?;
+    token_response(&cookies, tokens, config.ttl_seconds)
 }
 
 pub async fn login_google(
-    State(container): State<Arc<Container>>,
+    State(usecase): State<super::user_login_google_complete::UseCase>,
+    State(config): State<SessionConfig>,
     headers: HeaderMap,
     cookies: Cookies,
     ApiJson(request): ApiJson<user_login_google_complete::endpoint::RequestBody>,
 ) -> WebResult {
     check_request(&headers)?;
-    let oidc = container
-        .google_oidc_service
-        .as_ref()
-        .ok_or_else(|| Error::new(Code::NotFound, "Google login is disabled").at(crate::here!()))?;
-    let tokens = user_login_google_complete::usecase::execute(
-        &container,
-        oidc,
-        request.code,
-        request.state,
-        request.browser_proof,
-    )
-    .await?;
-    token_response(
-        &cookies,
-        tokens,
-        container.config.auth.refresh_token.ttl_seconds,
-    )
+    let tokens = usecase
+        .execute(user_login_google_complete::Command {
+            code: request.code,
+            state: request.state,
+            browser_proof: request.browser_proof,
+        })
+        .await?;
+    token_response(&cookies, tokens, config.ttl_seconds)
 }
 
 pub async fn refresh(
-    State(container): State<Arc<Container>>,
+    State(usecase): State<super::user_token_refresh::UseCase>,
+    State(config): State<SessionConfig>,
     headers: HeaderMap,
     cookies: Cookies,
 ) -> WebResult {
     check_request(&headers)?;
-    let tokens = user_token_refresh::usecase::execute(
-        &container.db,
-        &container.jwt_token_service,
-        &container.refresh_token_service,
-        &token(&cookies)?,
-    )
-    .await?;
-    token_response(
-        &cookies,
-        tokens,
-        container.config.auth.refresh_token.ttl_seconds,
-    )
+    let tokens = usecase.execute(&token(&cookies)?).await?;
+    token_response(&cookies, tokens, config.ttl_seconds)
 }
 
 pub async fn logout(
-    State(container): State<Arc<Container>>,
+    State(usecase): State<super::user_logout::UseCase>,
     headers: HeaderMap,
     cookies: Cookies,
 ) -> WebResult {
     check_request(&headers)?;
     if let Ok(token) = token(&cookies) {
-        user_logout::usecase::execute(&container.db, &container.refresh_token_service, &token)
-            .await?;
+        usecase.execute(&token).await?;
     }
     cookies.remove(session_cookie(String::new(), 0));
     Ok(ApiResponse::empty().into_response())

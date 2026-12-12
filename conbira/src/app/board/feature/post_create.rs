@@ -1,9 +1,66 @@
-pub mod endpoint {
-    use std::sync::Arc;
+use std::sync::Arc;
 
+use crate::app::DatabaseExt as _;
+use crate::app::board::entity::Post;
+use crate::app::board::repository::{post, post_content};
+use crate::app::container::db::Database;
+use crate::error::ResultExt as _;
+
+pub struct Command {
+    pub board_slug: String,
+    pub title: String,
+    pub content: String,
+    pub attachments: Option<crate::app::board::service::AttachmentChanges>,
+}
+
+#[derive(Clone)]
+pub struct UseCase {
+    db: Arc<Database>,
+    service: Arc<crate::app::file_asset::service::FileAssetService>,
+}
+impl UseCase {
+    pub fn new(
+        db: Arc<Database>,
+        service: Arc<crate::app::file_asset::service::FileAssetService>,
+    ) -> Self {
+        Self { db, service }
+    }
+    pub async fn execute(
+        &self,
+        caller: crate::app::auth::claims::UserClaims,
+        command: Command,
+    ) -> crate::Result<Post> {
+        let mut tx = self.db.begin_tx(crate::here!()).await?;
+        let post = post::insert(
+            &mut tx.handle(),
+            &post::NewPost {
+                board_slug: command.board_slug,
+                title: command.title,
+                author_id: caller.id,
+            },
+        )
+        .await?;
+        post_content::insert(&mut tx.handle(), post.id, &command.content).await?;
+        if let Some(changes) = command.attachments {
+            crate::app::board::service::change_attachments(
+                &mut tx.handle(),
+                &self.service,
+                caller.id,
+                &post,
+                changes,
+            )
+            .await?;
+        }
+        tx.commit()
+            .await
+            .map_err_internal("Failed to commit post creation", crate::here!())?;
+        Ok(post)
+    }
+}
+
+pub mod endpoint {
     use axum::extract::State;
 
-    use crate::app::Container;
     use crate::app::auth::claims::UserClaims;
     use crate::app::board::entity::Post;
     use crate::app::http::extract::ApiJson;
@@ -38,7 +95,7 @@ pub mod endpoint {
     }
 
     pub async fn handler(
-        State(container): State<Arc<Container>>,
+        State(usecase): State<super::UseCase>,
         caller: UserClaims,
         ApiJson(request): ApiJson<RequestBody>,
     ) -> ApiResult<Post> {
@@ -46,67 +103,18 @@ pub mod endpoint {
             &format!("board.{}.write", request.board_slug.trim()),
             crate::here!(),
         )?;
-        Ok(super::usecase::execute(
-            &container.db,
-            &container.file_asset_service,
-            caller,
-            super::usecase::Command {
-                board_slug: request.board_slug.trim().to_owned(),
-                title: request.title.trim().to_owned(),
-                content: request.content,
-                attachments: request.attachments,
-            },
-        )
-        .await?
-        .into())
-    }
-}
-
-pub mod usecase {
-    use crate::app::DatabaseExt as _;
-    use crate::app::board::entity::Post;
-    use crate::app::board::repository::{post, post_content};
-    use crate::app::container::db::Database;
-    use crate::error::ResultExt as _;
-
-    pub struct Command {
-        pub board_slug: String,
-        pub title: String,
-        pub content: String,
-        pub attachments: Option<crate::app::board::service::AttachmentChanges>,
-    }
-
-    pub async fn execute(
-        db: &Database,
-        service: &crate::app::file_asset::service::FileAssetService,
-        caller: crate::app::auth::claims::UserClaims,
-        command: Command,
-    ) -> crate::Result<Post> {
-        let mut tx = db.begin_tx(crate::here!()).await?;
-        let post = post::insert(
-            &mut tx.handle(),
-            &post::NewPost {
-                board_slug: command.board_slug,
-                title: command.title,
-                author_id: caller.id,
-            },
-        )
-        .await?;
-        post_content::insert(&mut tx.handle(), post.id, &command.content).await?;
-        if let Some(changes) = command.attachments {
-            super::super::super::service::change_attachments(
-                &mut tx.handle(),
-                service,
-                caller.id,
-                &post,
-                changes,
+        Ok(usecase
+            .execute(
+                caller,
+                super::Command {
+                    board_slug: request.board_slug.trim().to_owned(),
+                    title: request.title.trim().to_owned(),
+                    content: request.content,
+                    attachments: request.attachments,
+                },
             )
-            .await?;
-        }
-        tx.commit()
-            .await
-            .map_err_internal("Failed to commit post creation", crate::here!())?;
-        Ok(post)
+            .await?
+            .into())
     }
 }
 
@@ -238,6 +246,7 @@ mod tests {
     }
 
     mod edge {
+        use std::sync::Arc;
         #[tokio::test]
         async fn rolls_back_post_when_content_insert_fails() -> anyhow::Result<()> {
             crate::test_support::TestContext::run(2, |context| async move {
@@ -249,7 +258,7 @@ mod tests {
                     .execute(conn.handle().conn()).await?;
                 drop(conn);
                 let container = context.container().await?;
-                let result = super::super::usecase::execute(&context.db, &container.file_asset_service, crate::app::auth::claims::UserClaims::new(1, crate::app::auth::entity::UserStatus::Active, vec![]), super::super::usecase::Command {
+                let result = super::super::UseCase::new(Arc::clone(&context.db), Arc::clone(&container.file_asset_service)).execute( crate::app::auth::claims::UserClaims::new(1, crate::app::auth::entity::UserStatus::Active, vec![]), super::super::Command {
                     board_slug: "free".into(), attachments: None, title: "title".into(), content: "rejected".into(),
                 }).await;
                 let mut conn = context.db.conn().await?;
@@ -284,7 +293,9 @@ mod attachment_tests {
             drop(conn);
             let (service, _server) = context.file_asset_service(4).await?;
                 let mut container = context.container().await?;
-                container.file_asset_service = service;
+                container.file_asset_service = std::sync::Arc::new(service);
+                container.file_asset = crate::app::file_asset::usecase::FileAssetUseCases::new(&container.db, &container.file_asset_service);
+                container.board = crate::app::board::usecase::BoardUseCases::new(&container.db, &container.file_asset_service);
                 let container = std::sync::Arc::new(container);
             let token = container.jwt_token_service.issue(&user.to_string(), UserClaims::new(user, UserStatus::Active, vec!["board.data.write".into()]).try_into()?)?.token;
             let router = crate::app::http::router(container)?;

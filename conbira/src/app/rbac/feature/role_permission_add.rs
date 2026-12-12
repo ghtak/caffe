@@ -1,23 +1,38 @@
-pub mod endpoint {
-    use std::sync::Arc;
+use std::sync::Arc;
 
+use crate::app::DatabaseExt as _;
+use crate::app::db::Database;
+#[derive(Clone)]
+pub struct UseCase {
+    db: Arc<Database>,
+}
+impl UseCase {
+    pub fn new(db: Arc<Database>) -> Self { Self { db } }
+    pub async fn execute(&self, role_id: i64, permission_id: i64) -> crate::Result<()> {
+        let mut connection = self.db.acquire_conn(crate::here!()).await?;
+        crate::app::rbac::repository::role_permission::insert(
+            &mut connection.handle(),
+            role_id,
+            permission_id,
+        )
+        .await?;
+        Ok(())
+    }
+}
+
+pub mod endpoint {
     use axum::extract::State;
-    use serde::Deserialize;
 
     use crate::app::auth::claims::UserClaims;
     use crate::app::http::extract::ApiPath;
     use crate::app::http::response::{ApiResponse, ApiResult};
-    use crate::app::rbac::repository::role_permission;
-    use crate::app::{Container, DatabaseExt as _};
-
-    #[derive(Deserialize)]
+    #[derive(serde::Deserialize)]
     pub struct RequestPath {
         role_id: i64,
         permission_id: i64,
     }
-
     pub async fn handler(
-        State(container): State<Arc<Container>>,
+        State(usecase): State<super::UseCase>,
         claims: UserClaims,
         ApiPath(RequestPath {
             role_id,
@@ -25,8 +40,7 @@ pub mod endpoint {
         }): ApiPath<RequestPath>,
     ) -> ApiResult<()> {
         claims.require_permission("rbac.role.manage", crate::here!())?;
-        let mut connection = container.db.acquire_conn(crate::here!()).await?;
-        role_permission::insert(&mut connection.handle(), role_id, permission_id).await?;
+        usecase.execute(role_id, permission_id).await?;
         Ok(ApiResponse::empty())
     }
 }

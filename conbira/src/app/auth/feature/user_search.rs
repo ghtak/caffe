@@ -1,9 +1,54 @@
-pub mod endpoint {
-    use std::sync::Arc;
+use std::sync::Arc;
 
+use crate::app::DatabaseExt as _;
+use crate::app::auth::entity::UserStatus;
+use crate::app::auth::repository::user;
+use crate::app::container::db::Database;
+use crate::app::utils::trim_nonempty;
+
+pub struct Query {
+    pub name: Option<String>,
+    pub email: Option<String>,
+    pub status: Option<UserStatus>,
+    pub page: u32,
+    pub page_size: u32,
+}
+
+pub struct Output {
+    pub items: Vec<user::SearchUser>,
+    pub has_next: bool,
+}
+
+#[derive(Clone)]
+pub struct UseCase {
+    db: Arc<Database>,
+}
+
+impl UseCase {
+    pub fn new(db: Arc<Database>) -> Self { Self { db } }
+
+    pub async fn execute(&self, query: Query) -> crate::Result<Output> {
+        let mut connection = self.db.acquire_conn(crate::here!()).await?;
+        let mut items = user::search(
+            &mut connection.handle(),
+            &user::Criteria {
+                name: trim_nonempty(query.name.as_deref()),
+                email: trim_nonempty(query.email.as_deref()),
+                status: query.status,
+                limit: i64::from(query.page_size) + 1,
+                offset: i64::from(query.page - 1) * i64::from(query.page_size),
+            },
+        )
+        .await?;
+        let has_next = items.len() > query.page_size as usize;
+        items.truncate(query.page_size as usize);
+        Ok(Output { items, has_next })
+    }
+}
+
+pub mod endpoint {
     use axum::extract::State;
 
-    use crate::app::Container;
     use crate::app::auth::claims::UserClaims;
     use crate::app::auth::entity::UserStatus;
     use crate::app::http::extract::ApiQuery;
@@ -37,7 +82,7 @@ pub mod endpoint {
     }
 
     pub async fn handler(
-        State(container): State<Arc<Container>>,
+        State(usecase): State<super::UseCase>,
         claims: UserClaims,
         ApiQuery(request): ApiQuery<RequestQuery>,
     ) -> ApiResult<ResponseData> {
@@ -53,17 +98,15 @@ pub mod endpoint {
             );
         }
 
-        let result = super::usecase::execute(
-            &container.db,
-            super::usecase::Query {
+        let result = usecase
+            .execute(super::Query {
                 name: request.name,
                 email: request.email,
                 status: request.status,
                 page,
                 page_size,
-            },
-        )
-        .await?;
+            })
+            .await?;
 
         Ok(ResponseData {
             items: result
@@ -85,49 +128,11 @@ pub mod endpoint {
     }
 }
 
-pub mod usecase {
-
-    use crate::app::DatabaseExt as _;
-    use crate::app::auth::entity::UserStatus;
-    use crate::app::auth::repository::user;
-    use crate::app::container::db::Database;
-    use crate::app::utils::trim_nonempty;
-
-    pub struct Query {
-        pub name: Option<String>,
-        pub email: Option<String>,
-        pub status: Option<UserStatus>,
-        pub page: u32,
-        pub page_size: u32,
-    }
-
-    pub struct Output {
-        pub items: Vec<user::SearchUser>,
-        pub has_next: bool,
-    }
-
-    pub async fn execute(db: &Database, query: Query) -> crate::Result<Output> {
-        let mut connection = db.acquire_conn(crate::here!()).await?;
-        let mut items = user::search(
-            &mut connection.handle(),
-            &user::Criteria {
-                name: trim_nonempty(query.name.as_deref()),
-                email: trim_nonempty(query.email.as_deref()),
-                status: query.status,
-                limit: i64::from(query.page_size) + 1,
-                offset: i64::from(query.page - 1) * i64::from(query.page_size),
-            },
-        )
-        .await?;
-        let has_next = items.len() > query.page_size as usize;
-        items.truncate(query.page_size as usize);
-        Ok(Output { items, has_next })
-    }
-}
-
 #[cfg(test)]
 mod tests {
     mod contract {
+        use std::sync::Arc;
+
         use axum::body::{Body, to_bytes};
         use axum::http::{Request, StatusCode, header};
         use tower::ServiceExt as _;
@@ -136,7 +141,7 @@ mod tests {
         async fn search_requires_permission_and_returns_only_public_fields_in_id_order()
         -> anyhow::Result<()> {
             crate::test_support::TestContext::run(1, |context| async move {
-            let container = std::sync::Arc::new(context.container().await?);
+            let container = Arc::new(context.container().await?);
             let router = crate::app::http::router(container.clone())?;
             let mut connection = container.db.conn().await?;
             sqlx::query(

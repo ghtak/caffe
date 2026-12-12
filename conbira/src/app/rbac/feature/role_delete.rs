@@ -1,27 +1,37 @@
-pub mod endpoint {
-    use std::sync::Arc;
+use std::sync::Arc;
 
+use crate::app::DatabaseExt as _;
+use crate::app::db::Database;
+#[derive(Clone)]
+pub struct UseCase {
+    db: Arc<Database>,
+}
+impl UseCase {
+    pub fn new(db: Arc<Database>) -> Self { Self { db } }
+    pub async fn execute(&self, id: i64) -> crate::Result<()> {
+        let mut connection = self.db.acquire_conn(crate::here!()).await?;
+        if !crate::app::rbac::repository::role::delete(&mut connection.handle(), id).await? {
+            return Err(
+                crate::Error::new(crate::Code::NotFound, "Role not found").at(crate::here!())
+            );
+        }
+        Ok(())
+    }
+}
+
+pub mod endpoint {
     use axum::extract::State;
 
     use crate::app::auth::claims::UserClaims;
     use crate::app::http::extract::ApiPath;
     use crate::app::http::response::{ApiResponse, ApiResult};
-    use crate::app::rbac::repository::role;
-    use crate::app::{Container, DatabaseExt as _};
-    use crate::{Code, Error};
-
     pub async fn handler(
-        State(container): State<Arc<Container>>,
+        State(usecase): State<super::UseCase>,
         claims: UserClaims,
         ApiPath(id): ApiPath<i64>,
     ) -> ApiResult<()> {
         claims.require_permission("rbac.role.manage", crate::here!())?;
-        let mut connection = container.db.acquire_conn(crate::here!()).await?;
-        if !role::delete(&mut connection.handle(), id).await? {
-            return Err(Error::new(Code::NotFound, "Role not found")
-                .at(crate::here!())
-                .into());
-        }
+        usecase.execute(id).await?;
         Ok(ApiResponse::empty())
     }
 }

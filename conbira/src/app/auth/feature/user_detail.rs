@@ -1,35 +1,41 @@
-pub mod endpoint {
-    use std::sync::Arc;
+use std::sync::Arc;
 
+use crate::app::DatabaseExt as _;
+use crate::app::auth::repository::user::{self, DetailUser};
+use crate::app::container::db::Database;
+use crate::{Code, Error};
+
+#[derive(Clone)]
+pub struct UseCase {
+    db: Arc<Database>,
+}
+
+impl UseCase {
+    pub fn new(db: Arc<Database>) -> Self { Self { db } }
+
+    pub async fn execute(&self, id: i64) -> crate::Result<DetailUser> {
+        let mut connection = self.db.acquire_conn(crate::here!()).await?;
+        user::find_detail_by_id(&mut connection.handle(), id)
+            .await?
+            .ok_or_else(|| Error::new(Code::NotFound, "User not found").at(crate::here!()))
+    }
+}
+
+pub mod endpoint {
     use axum::extract::State;
 
-    use crate::app::Container;
     use crate::app::auth::claims::UserClaims;
     use crate::app::auth::repository::user::DetailUser;
     use crate::app::http::extract::ApiPath;
     use crate::app::http::response::ApiResult;
 
     pub async fn handler(
-        State(container): State<Arc<Container>>,
+        State(usecase): State<super::UseCase>,
         claims: UserClaims,
         ApiPath(id): ApiPath<i64>,
     ) -> ApiResult<DetailUser> {
         claims.require_permission("auth.user.read", crate::here!())?;
-        Ok(super::usecase::execute(&container.db, id).await?.into())
-    }
-}
-
-pub mod usecase {
-    use crate::app::DatabaseExt as _;
-    use crate::app::auth::repository::user::{self, DetailUser};
-    use crate::app::container::db::Database;
-    use crate::{Code, Error};
-
-    pub async fn execute(db: &Database, id: i64) -> crate::Result<DetailUser> {
-        let mut connection = db.acquire_conn(crate::here!()).await?;
-        user::find_detail_by_id(&mut connection.handle(), id)
-            .await?
-            .ok_or_else(|| Error::new(Code::NotFound, "User not found").at(crate::here!()))
+        Ok(usecase.execute(id).await?.into())
     }
 }
 
@@ -44,7 +50,7 @@ mod tests {
     use crate::app::Container;
 
     async fn fixture(context: &crate::test_support::TestContext) -> anyhow::Result<Arc<Container>> {
-        let container = std::sync::Arc::new(context.container().await?);
+        let container = Arc::new(context.container().await?);
         let mut connection = container.db.conn().await?;
         for statement in [
             "INSERT INTO conbira_auth_users (id, nickname, status) VALUES (1, 'first', 'active'), (2, 'second', 'registered'), (3, 'third', 'inactive'), (4, 'fourth', 'withdrawn')",
@@ -152,7 +158,7 @@ mod tests {
         async fn rejects_missing_permission_before_revealing_user_existence() -> anyhow::Result<()>
         {
             crate::test_support::TestContext::run(1, |context| async move {
-                let container = std::sync::Arc::new(context.container().await?);
+                let container = Arc::new(context.container().await?);
                 for id in ["1", "-1"] {
                     let (status, body) = get(container.clone(), id, Some(vec![])).await?;
                     // DB 준비 없이도 권한 거부가 우선하며 존재 여부를 노출하지
@@ -182,8 +188,7 @@ mod tests {
         #[tokio::test]
         async fn rejects_unauthenticated_request() -> anyhow::Result<()> {
             crate::test_support::TestContext::run(1, |context| async move {
-                let (status, _) =
-                    get(std::sync::Arc::new(context.container().await?), "1", None).await?;
+                let (status, _) = get(Arc::new(context.container().await?), "1", None).await?;
                 // 토큰 없는 상세 요청은 인증 실패다.
                 assert_eq!(status, StatusCode::UNAUTHORIZED);
                 Ok(())

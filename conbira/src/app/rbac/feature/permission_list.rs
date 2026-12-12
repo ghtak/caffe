@@ -1,24 +1,31 @@
-pub mod endpoint {
-    use std::sync::Arc;
+use std::sync::Arc;
 
+use crate::app::DatabaseExt as _;
+use crate::app::db::Database;
+#[derive(Clone)]
+pub struct UseCase {
+    db: Arc<Database>,
+}
+impl UseCase {
+    pub fn new(db: Arc<Database>) -> Self { Self { db } }
+    pub async fn execute(&self) -> crate::Result<Vec<crate::app::rbac::entity::Permission>> {
+        let mut connection = self.db.acquire_conn(crate::here!()).await?;
+        crate::app::rbac::repository::permission::list(&mut connection.handle()).await
+    }
+}
+
+pub mod endpoint {
     use axum::extract::State;
 
     use crate::app::auth::claims::UserClaims;
     use crate::app::http::response::ApiResult;
-    use crate::app::rbac::entity::Permission;
-    use crate::app::rbac::repository::permission;
-    use crate::app::{Container, DatabaseExt as _};
-
-    pub type ResponseData = Vec<Permission>;
-
+    pub type ResponseData = Vec<crate::app::rbac::entity::Permission>;
     pub async fn handler(
-        State(container): State<Arc<Container>>,
+        State(usecase): State<super::UseCase>,
         claims: UserClaims,
     ) -> ApiResult<ResponseData> {
         claims.require_permission("rbac.read", crate::here!())?;
-        // 단순 목록 조회는 별도 유스케이스 없이 저장소를 호출한다.
-        let mut connection = container.db.acquire_conn(crate::here!()).await?;
-        Ok(permission::list(&mut connection.handle()).await?.into())
+        Ok(usecase.execute().await?.into())
     }
 }
 

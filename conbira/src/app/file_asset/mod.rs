@@ -7,6 +7,7 @@ mod repository;
 pub use repository::{FileAssetSummary, find_by_ids};
 
 mod feature;
+pub mod usecase;
 
 pub fn router() -> axum::Router<std::sync::Arc<crate::app::Container>> {
     axum::Router::new()
@@ -216,7 +217,8 @@ mod attach_tests {
                 drop(conn);
                 let (service, _server) = context.file_asset_service(4).await?;
                 let mut container = context.container().await?;
-                container.file_asset_service = service;
+                container.file_asset_service = std::sync::Arc::new(service);
+                container.file_asset = crate::app::file_asset::usecase::FileAssetUseCases::new(&container.db, &container.file_asset_service);
                 let container = std::sync::Arc::new(container);
                 let issue = |permissions: Vec<String>| -> anyhow::Result<String> { Ok(container.jwt_token_service.issue(&user.to_string(), UserClaims::new(user, UserStatus::Active, permissions).try_into()?)?.token) };
                 let reader = issue(vec!["file_asset.list.read".into()])?;

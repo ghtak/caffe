@@ -1,55 +1,45 @@
-pub mod endpoint {
-    use std::sync::Arc;
+use std::sync::Arc;
+use std::time::Duration;
 
-    use axum::extract::State;
+use espr::cache::Cache;
+use openidconnect::CsrfToken;
+use openidconnect::url::Url;
 
-    use crate::app::Container;
-    use crate::app::http::response::ApiResult;
-    use crate::{Code, Error};
+use crate::app::auth::service::google_oidc::GoogleOidcService;
+use crate::{Code, Error, Result};
 
-    pub async fn handler(
-        State(container): State<Arc<Container>>,
-    ) -> ApiResult<super::usecase::Output> {
-        let oidc = container.google_oidc_service.as_ref().ok_or_else(|| {
-            Error::new(Code::NotFound, "Google login is disabled").at(crate::here!())
-        })?;
-        let output = super::usecase::execute(&container.cache, oidc).await?;
-        Ok(output.into())
-    }
+pub(in crate::app::auth::feature) fn state_key(state: &str, browser_proof: &str) -> String {
+    format!(
+        "conbira:auth:google-oidc:{}:{state}{browser_proof}",
+        state.len()
+    )
 }
 
-pub mod usecase {
-    use std::time::Duration;
+#[derive(serde::Serialize)]
+pub struct Output {
+    pub authorization_url: Url,
+    pub state: String,
+    pub browser_proof: String,
+}
 
-    use espr::cache::Cache;
-    use openidconnect::CsrfToken;
-    use openidconnect::url::Url;
-
-    use crate::app::auth::service::google_oidc::GoogleOidcService;
-    use crate::{Code, Error, Result};
-
-    pub(in crate::app::auth::feature) fn state_key(state: &str, browser_proof: &str) -> String {
-        format!(
-            "conbira:auth:google-oidc:{}:{state}{browser_proof}",
-            state.len()
-        )
-    }
-
-    #[derive(serde::Serialize)]
-    pub struct Output {
-        pub authorization_url: Url,
-        pub state: String,
-        pub browser_proof: String,
-    }
-
-    pub async fn execute(cache: &Cache, oidc: &GoogleOidcService) -> Result<Output> {
+#[derive(Clone)]
+pub struct UseCase {
+    cache: Cache,
+    oidc: Option<Arc<GoogleOidcService>>,
+}
+impl UseCase {
+    pub fn new(cache: Cache, oidc: Option<Arc<GoogleOidcService>>) -> Self { Self { cache, oidc } }
+    pub async fn execute(&self) -> Result<Output> {
+        let oidc = self.oidc.as_ref().ok_or_else(|| {
+            Error::new(Code::NotFound, "Google login is disabled").at(crate::here!())
+        })?;
         let login = oidc.begin_login();
         let state = login.state.value().to_owned();
         let browser_proof = CsrfToken::new_random().secret().to_owned();
         let key = state_key(&state, &browser_proof);
         let value =
             serde_json::to_string(&login.state).expect("Google login state is JSON-serializable");
-        cache
+        self.cache
             .set_with_ttl(key, value, Duration::from_secs(300))
             .await
             .map_err(|_| {
@@ -60,5 +50,16 @@ pub mod usecase {
             state,
             browser_proof,
         })
+    }
+}
+
+pub mod endpoint {
+    use axum::extract::State;
+
+    use crate::app::http::response::ApiResult;
+
+    pub async fn handler(State(usecase): State<super::UseCase>) -> ApiResult<super::Output> {
+        let output = usecase.execute().await?;
+        Ok(output.into())
     }
 }

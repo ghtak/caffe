@@ -1,6 +1,6 @@
 ## 0. 모듈 구조 및 프로젝트 관례
 
-- Conbira 백엔드 작업 시 [Conbira 모듈 구조 및 구현 관례](conbira.md)를 먼저 확인하고 디렉토리 배치, `feature/<action>.rs` (`endpoint`/`usecase`), `repository` 핸들 전달, `Container` 조립 규약을 그대로 따른다.
+- Conbira 백엔드 작업 시 [Conbira 모듈 구조 및 구현 관례](conbira.md)를 먼저 확인한다. 기능 파일의 `UseCase`와 `endpoint`, 도메인 `usecase.rs`의 조립과 `FromRef`, 저장소 핸들 전달 규약을 따른다.
 
 ## 1. Phase 1. 계약 및 골격 설계 기준
 

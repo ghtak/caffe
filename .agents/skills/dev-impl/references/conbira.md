@@ -18,7 +18,7 @@ conbira/src/
     ├── http/
     │   ├── extract.rs  # ApiJson, ApiQuery, ApiPath
     │   └── response.rs # ApiResult<T>, ApiResponse<T>
-    └── <domain>/       # 도메인 단위 수직 슬라이스 (auth, files, rbac, sample 등)
+    └── <domain>/       # 도메인 단위 수직 슬라이스 (auth, board, file_asset, rbac, sample 등)
 ```
 
 ## 2. 도메인 모듈 표준 구조 (`src/app/<domain>/`)
@@ -30,9 +30,10 @@ src/app/<domain>/
 ├── mod.rs              # 하위 모듈 선언, pub fn router() -> axum::Router<Arc<Container>>
 ├── entity.rs           # 엔터티·상태 enum·도메인 불변식 검증 (sqlx::FromRow, serde::Serialize)
 ├── repository.rs       # 단일 파일 또는 repository/*.rs (DB 접근 전담)
+├── usecase.rs          # <Domain>UseCases 생성 및 Axum FromRef 구현
 ├── feature/            # 비공개(mod feature;). 유스케이스별 1파일 (<action>.rs)
 │   ├── mod.rs
-│   └── <action>.rs     # endpoint 모듈 (+ 필요 시 usecase 모듈)
+│   └── <action>.rs     # UseCase 구조체, 실행 입력, endpoint 모듈
 ├── service.rs          # 선택. 복수 feature 공유 도메인/인프라 서비스 (또는 service/*.rs)
 ├── config.rs           # 선택. 도메인 설정 구조체
 ├── <port>.rs           # 선택. 외부 시스템·도메인 간 경계 포트/어댑터 (예: s3.rs, access.rs)
@@ -40,29 +41,50 @@ src/app/<domain>/
 ```
 
 ### `mod.rs` 규칙
-- `feature`는 반드시 비공개 `mod feature;`로 선언한다.
-- 외부 도메인·CLI에서 재사용하는 유스케이스만 선택적으로 재노출한다.
-  - 예: `pub use feature::file_group_attach::usecase as file_group_attach;`
-- `pub fn router() -> axum::Router<Arc<Container>>`에서 `feature::<action>::endpoint::handler`를 연결한다.
-- 상위 라우터 등록은 `src/app/http.rs`의 `router()`에 `.nest("/api/<domain>", super::<domain>::router())`로 추가한다.
+- `mod feature;`로 기능 구현을 감추고 `pub mod usecase;`로 도메인 조립 모듈을 공개한다.
+- CLI 등 외부 호출자가 필요한 기능만 재노출한다. 예를 들어 `auth/mod.rs`는 `pub use feature::user_create_local;`을 선언한다.
+- `router() -> axum::Router<Arc<Container>>`에서 경로와 메서드를 `feature::<action>::endpoint::handler`에 연결한다. 새 도메인은 `app/http.rs`에서 공개 API 경로에 맞춰 마운트한다.
 
-## 3. 계층별 책임 및 시그니처 관례
+## 3. 기능 구현과 의존성 조립
 
-### `feature/<action>.rs` (`endpoint` / `usecase`)
-- **파일 명명**: `<자원>_<동작>.rs` (예: `sample_create.rs`, `file_upload.rs`, `role_permission_add.rs`).
-- **`pub mod endpoint`**:
-  - `RequestBody` / `RequestQuery` (`Deserialize`, `espr_derive::Validate`), `ResponseData` 타입 정의.
-  - `pub async fn handler(State(container): State<Arc<Container>>, ...) -> ApiResult<ResponseData>`
-  - 인증은 `UserClaims` 추출기, 입력은 `ApiJson`/`ApiQuery`/`ApiPath`, 반환은 `ApiResponse::from(...).into()` 또는 `Ok(result.into())` 사용.
-  - 단순 CRUD(예: `rbac/feature/role_create.rs`)는 `usecase` 없이 `endpoint::handler`에서 권한 확인 후 `repository`를 직접 호출할 수 있다.
-- **`pub mod usecase`** (트랜잭션 경계·복수 저장소·외부 포트 조율이 필요한 경우):
-  - `Command` 또는 `Query` 입력 구조체 정의.
-  - `pub async fn execute(...) -> crate::Result<...>`
-  - **의존성 주입 원칙**: `Arc<Container>` 전체를 받지 않고 필요한 의존성만 명시적 인자로 받는다.
-    - 예: `db: &Database`, `storage: &dyn S3ObjectPort`, `config: &Config`, `command: Command`
-  - **트랜잭션 관리**:
-    - 독립 진입점은 `let mut tx = db.begin_tx(crate::here!()).await?;` → `tx.handle()` → `tx.commit().await`.
-    - 다른 유스케이스의 트랜잭션에 참여해야 하면 `execute_in_tx(handle: &mut Handle<'_>, ...)`를 함께 제공한다.
+### `feature/<action>.rs` — 실행 책임
+- 파일명은 `<자원>_<동작>.rs` 형식을 따른다. 기능명은 모듈이 표현하고 파일 최상위에 `#[derive(Clone)] pub struct UseCase`와 `impl UseCase`를 둔다.
+- `new`에서 DB, 서비스 등 실행 간 공유할 의존성만 받는다. `Arc<Database>` 등 저비용으로 복제할 수 있는 핸들을 보관한다. `UseCase`에 전체 `Container`를 전달하지 않는다.
+- `execute(&self, ...)`는 요청마다 달라지는 값을 받아 `crate::Result<T>`를 반환한다. 여러 값을 묶을 때는 파일 최상위에 `Command` 또는 `Query`를 둔다. ID 하나 또는 기존 타입으로 충분하면 그대로 사용한다.
+- 단순 CRUD도 `UseCase`에서 저장소를 호출한다. 단일 연결은 `self.db.acquire_conn(crate::here!())`으로 얻는다. 원자성이 필요한 작업은 `begin_tx`로 시작하고 같은 트랜잭션의 핸들을 공유한 뒤 성공 시 커밋한다.
+
+### `endpoint` — HTTP 요청과 응답
+- `State(usecase): State<super::UseCase>`로 해당 기능을 받는다. 인증 정보와 권한을 확인하고 `ApiJson`, `ApiQuery`, `ApiPath` 등으로 검증한 입력을 실행 인자로 변환한다. 결과를 HTTP 응답으로 변환한다.
+- 요청 타입과 HTTP 전용 응답 타입은 `endpoint`에 둔다. 예를 들어 `sample/feature/sample_create.rs`의 handler는 다음과 같다.
+
+```rust
+pub async fn handler(
+    State(usecase): State<super::UseCase>,
+    ApiJson(body): ApiJson<RequestBody>,
+) -> ApiResult<ResponseData> {
+    let sample = usecase.execute(super::Command { name: body.name }).await?;
+    Ok(sample.into())
+}
+```
+
+- 여러 HTTP 진입점은 같은 기능을 재사용할 수 있다. `auth/feature/web_session.rs`는 로그인 등의 `UseCase`와 `SessionConfig`를 각각 추출하고 쿠키를 처리한다. 추출한 값만 응답하는 `auth/feature/me.rs`처럼 실행할 작업이 없으면 별도 `UseCase`를 만들지 않는다.
+
+### `usecase.rs`와 `Container` — 생성과 상태 추출
+1. 도메인의 `<Domain>UseCases`에 기능별 필드를 추가한다. 예를 들어 `SampleUseCases::new`에서 `sample_create: feature::sample_create::UseCase::new(Arc::clone(db))`로 조립한다.
+2. 같은 파일에서 HTTP handler가 추출할 타입에 `FromRef`를 구현한다. 요청 시 조립된 인스턴스를 복제한다.
+
+```rust
+impl axum::extract::FromRef<Arc<Container>> for feature::sample_create::UseCase {
+    fn from_ref(container: &Arc<Container>) -> Self {
+        container.sample.sample_create.clone()
+    }
+}
+```
+
+3. 새 도메인이나 공유 의존성이 추가될 때 `app/container.rs`의 필드와 `Container::new`를 갱신한다. 기존 의존성으로 기능만 추가할 때는 도메인 조립 모듈에서 연결한다.
+4. CLI는 필요한 의존성만 준비해 `UseCase::new(...).execute(...)`를 호출할 수 있다. `auth/feature/user_create_local.rs`와 `cli/mod.rs`처럼 진입점별 기본 역할과 계정 상태를 구분한다.
+
+## 4. 저장소와 도메인 경계
 
 ### `repository` (`repository.rs` 또는 `repository/*.rs`)
 - 모든 함수는 첫 인자로 `handle: &mut crate::app::container::db::Handle<'_>`를 받는다.
@@ -74,12 +96,11 @@ src/app/<domain>/
 - 타임스탬프는 `#[sqlx(try_from = "jiff_sqlx::Timestamp")] pub created_at: jiff::Timestamp` 관례를 따른다.
 - 상태 전이·불변식 검증은 엔터티 메서드에서 수행하고 위반 시 `crate::Error::new(Code::InvalidRequest, ...).at(crate::here!())`를 반환한다.
 
-### 외부/도메인 경계 포트 (`<port>.rs`) 및 `Container`
-- S3, 외부 API, 타 도메인 정책 등 교체·모의가 필요한 경계는 `<trait>Port`(예: `S3ObjectPort`, `ResourceAccessPort`)와 `<impl>Adapter`로 정의한다.
-- 조립은 `src/app/container.rs`의 `Container::new`에서 수행하고, `Container` 필드로 `Arc<dyn ...Port>` 또는 서비스 인스턴스를 보유한다.
+### 외부 시스템과 공유 서비스
+- 여러 기능이 공유하는 외부 연동이나 정책은 해당 도메인의 서비스에 둔다. 기존 서비스와 포트를 먼저 확인하고 교체가 필요한 경계에만 추상화를 추가한다.
 
-### 오류 및 테스트 관례
-- 오류 생성: `Error::new(Code::..., "메시지").at(crate::here!())` 또는 `ResultExt` (`map_err_internal`, `map_err_invalid_request`).
-- 테스트: `#[cfg(test)] mod tests { mod contract { ... } }` 구조 사용.
-  - DB 테스트는 `CREATE TABLE IF NOT EXISTS`를 `CREATE TEMPORARY TABLE`로 치환해 실행한다.
-  - HTTP 경계 테스트는 `app::http::router(container)`에 `tower::ServiceExt::oneshot`으로 검증한다.
+## 5. 오류와 테스트
+
+- 오류는 `Error::new(Code::..., "메시지").at(crate::here!())` 또는 `ResultExt`로 변환한다.
+- DB 통합 테스트는 `test_support::TestContext::run`의 격리된 스키마와 `context.container().await?`를 활용한다. HTTP 계약은 `app::http::router(container)`와 `tower::ServiceExt::oneshot`으로 검증한다.
+- 테스트에서 조립 후 서비스 필드를 교체하면 기존 `UseCase`는 원래 핸들을 유지한다. 대역을 생성 시 주입하거나 영향을 받는 기능을 다시 조립한다. 예를 들어 Google 로그인 완료 테스트는 시작과 완료 두 기능을 함께 갱신한다.

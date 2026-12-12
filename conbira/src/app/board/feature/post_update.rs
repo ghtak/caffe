@@ -1,9 +1,63 @@
-pub mod endpoint {
-    use std::sync::Arc;
+use std::sync::Arc;
 
+use crate::app::DatabaseExt as _;
+use crate::app::board::entity::Post;
+use crate::app::board::repository::{post, post_content};
+use crate::app::container::db::Database;
+use crate::error::ResultExt as _;
+use crate::{Code, Error};
+
+#[derive(Clone)]
+pub struct UseCase {
+    db: Arc<Database>,
+    service: Arc<crate::app::file_asset::service::FileAssetService>,
+}
+impl UseCase {
+    pub fn new(
+        db: Arc<Database>,
+        service: Arc<crate::app::file_asset::service::FileAssetService>,
+    ) -> Self {
+        Self { db, service }
+    }
+    pub async fn execute(
+        &self,
+        id: i64,
+        caller: crate::app::auth::claims::UserClaims,
+        attachments: Option<crate::app::board::service::AttachmentChanges>,
+        title: &str,
+        content: &str,
+    ) -> crate::Result<Post> {
+        let mut tx = self.db.begin_tx(crate::here!()).await?;
+        let existing = post::find_by_id(&mut tx.handle(), id)
+            .await?
+            .ok_or_else(|| Error::new(Code::NotFound, "Post not found").at(crate::here!()))?;
+        if existing.summary.post.author_id != caller.id {
+            return Err(Error::new(Code::Forbidden, "Post access denied").at(crate::here!()));
+        }
+        let updated = post::update_title(&mut tx.handle(), id, caller.id, title)
+            .await?
+            .ok_or_else(|| Error::new(Code::NotFound, "Post not found").at(crate::here!()))?;
+        post_content::update(&mut tx.handle(), id, content).await?;
+        if let Some(changes) = attachments {
+            crate::app::board::service::change_attachments(
+                &mut tx.handle(),
+                &self.service,
+                caller.id,
+                &updated,
+                changes,
+            )
+            .await?;
+        }
+        tx.commit()
+            .await
+            .map_err_internal("Failed to commit post update", crate::here!())?;
+        Ok(updated)
+    }
+}
+
+pub mod endpoint {
     use axum::extract::State;
 
-    use crate::app::Container;
     use crate::app::auth::claims::UserClaims;
     use crate::app::board::entity::Post;
     use crate::app::http::extract::{ApiJson, ApiPath};
@@ -35,22 +89,21 @@ pub mod endpoint {
     }
 
     pub async fn handler(
-        State(container): State<Arc<Container>>,
+        State(usecase): State<super::UseCase>,
         caller: UserClaims,
         ApiPath(id): ApiPath<i64>,
         ApiJson(request): ApiJson<RequestBody>,
     ) -> ApiResult<Post> {
-        Ok(super::usecase::execute(
-            &container.db,
-            id,
-            caller,
-            &container.file_asset_service,
-            request.attachments,
-            request.title.trim(),
-            &request.content,
-        )
-        .await?
-        .into())
+        Ok(usecase
+            .execute(
+                id,
+                caller,
+                request.attachments,
+                request.title.trim(),
+                &request.content,
+            )
+            .await?
+            .into())
     }
 }
 
@@ -124,50 +177,5 @@ mod tests {
             })
             .await
         }
-    }
-}
-
-pub mod usecase {
-    use crate::app::DatabaseExt as _;
-    use crate::app::board::entity::Post;
-    use crate::app::board::repository::{post, post_content};
-    use crate::app::container::db::Database;
-    use crate::error::ResultExt as _;
-    use crate::{Code, Error};
-
-    pub async fn execute(
-        db: &Database,
-        id: i64,
-        caller: crate::app::auth::claims::UserClaims,
-        service: &crate::app::file_asset::service::FileAssetService,
-        attachments: Option<crate::app::board::service::AttachmentChanges>,
-        title: &str,
-        content: &str,
-    ) -> crate::Result<Post> {
-        let mut tx = db.begin_tx(crate::here!()).await?;
-        let existing = post::find_by_id(&mut tx.handle(), id)
-            .await?
-            .ok_or_else(|| Error::new(Code::NotFound, "Post not found").at(crate::here!()))?;
-        if existing.summary.post.author_id != caller.id {
-            return Err(Error::new(Code::Forbidden, "Post access denied").at(crate::here!()));
-        }
-        let updated = post::update_title(&mut tx.handle(), id, caller.id, title)
-            .await?
-            .ok_or_else(|| Error::new(Code::NotFound, "Post not found").at(crate::here!()))?;
-        post_content::update(&mut tx.handle(), id, content).await?;
-        if let Some(changes) = attachments {
-            super::super::super::service::change_attachments(
-                &mut tx.handle(),
-                service,
-                caller.id,
-                &updated,
-                changes,
-            )
-            .await?;
-        }
-        tx.commit()
-            .await
-            .map_err_internal("Failed to commit post update", crate::here!())?;
-        Ok(updated)
     }
 }

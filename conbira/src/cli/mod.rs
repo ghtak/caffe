@@ -74,7 +74,7 @@ async fn user_create_local(
     password: &str,
     role: &[String],
 ) -> Result<()> {
-    let request = create_local::Input {
+    let request = create_local::endpoint::RequestBody {
         nickname: nickname.to_owned(),
         email: email.to_owned(),
         password: password.to_owned(),
@@ -91,10 +91,12 @@ async fn user_create_local(
         password_hasher,
         &config.auth.password_hash,
     )?;
-    let mut command: create_local::usecase::Command = request.into();
+    let mut command: create_local::Command = request.into();
     command.role_codes = role.to_vec();
     command.status = conbira::app::auth::entity::UserStatus::Active;
-    let user = create_local::usecase::execute(&db, &password_service, command).await?;
+    let user = create_local::UseCase::new(Arc::new(db), Arc::new(password_service))
+        .execute(command)
+        .await?;
     let output = serde_json::to_string(&user)
         .map_err_internal("Failed to serialize created user", conbira::here!())?;
     println!("{output}");

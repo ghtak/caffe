@@ -3,6 +3,7 @@ pub mod entity;
 pub mod extractor;
 pub mod repository;
 pub mod service;
+pub mod usecase;
 
 #[derive(Debug, Clone, serde::Deserialize)]
 pub struct Config {
@@ -40,7 +41,7 @@ pub fn router() -> axum::Router<Arc<Container>> {
             axum::routing::post(feature::web_session::logout)
                 .layer(axum::middleware::map_response(no_store)),
         )
-        .route("/me", axum::routing::get(feature::me::handler))
+        .route("/me", axum::routing::get(feature::me::endpoint::handler))
         .route(
             "/refresh",
             axum::routing::post(feature::user_token_refresh::endpoint::handler)

@@ -1,13 +1,37 @@
-pub mod endpoint {
-    use std::sync::Arc;
+use std::sync::Arc;
 
+use crate::app::DatabaseExt as _;
+use crate::app::db::Database;
+#[derive(Clone)]
+pub struct UseCase {
+    db: Arc<Database>,
+    service: Arc<crate::app::file_asset::service::FileAssetService>,
+}
+impl UseCase {
+    pub fn new(
+        db: Arc<Database>,
+        service: Arc<crate::app::file_asset::service::FileAssetService>,
+    ) -> Self {
+        Self { db, service }
+    }
+    pub async fn execute(
+        &self,
+        command: crate::app::file_asset::service::UploadRequest,
+    ) -> crate::Result<crate::app::file_asset::service::UploadTicket> {
+        let mut conn = self.db.acquire_conn(crate::here!()).await?;
+        self.service
+            .prepare_upload(&mut conn.handle(), command)
+            .await
+    }
+}
+
+pub mod endpoint {
     use axum::extract::State;
 
     use crate::app::auth::claims::UserClaims;
     use crate::app::file_asset::service::{UploadRequest, UploadTicket};
     use crate::app::http::extract::ApiJson;
     use crate::app::http::response::ApiResult;
-    use crate::app::{Container, DatabaseExt as _};
     use crate::{Code, Error};
 
     #[derive(serde::Deserialize)]
@@ -31,7 +55,7 @@ pub mod endpoint {
     }
 
     pub async fn handler(
-        State(container): State<Arc<Container>>,
+        State(usecase): State<super::UseCase>,
         caller: UserClaims,
         ApiJson(body): ApiJson<RequestBody>,
     ) -> ApiResult<UploadTicket> {
@@ -39,20 +63,13 @@ pub mod endpoint {
             &format!("board.{}.write", body.board_slug.trim()),
             crate::here!(),
         )?;
-        let mut conn = container.db.acquire_conn(crate::here!()).await?;
-        Ok(container
-            .file_asset_service
-            .prepare_upload(
-                &mut conn.handle(),
-                UploadRequest {
-                    uploaded_by: caller.id,
-                    original_filename: body.original_filename,
-                    size_bytes: body.size_bytes,
-                    content_type: body.content_type,
-                },
-            )
-            .await?
-            .into())
+        let command = UploadRequest {
+            uploaded_by: caller.id,
+            original_filename: body.original_filename,
+            size_bytes: body.size_bytes,
+            content_type: body.content_type,
+        };
+        Ok(usecase.execute(command).await?.into())
     }
 }
 

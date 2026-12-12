@@ -1,33 +1,58 @@
-pub mod endpoint {
-    use std::sync::Arc;
+use std::sync::Arc;
 
+use crate::app::DatabaseExt as _;
+use crate::app::db::Database;
+#[derive(Clone)]
+pub struct UseCase {
+    db: Arc<Database>,
+    service: Arc<crate::app::file_asset::service::FileAssetService>,
+}
+impl UseCase {
+    pub fn new(
+        db: Arc<Database>,
+        service: Arc<crate::app::file_asset::service::FileAssetService>,
+    ) -> Self {
+        Self { db, service }
+    }
+    pub async fn execute(
+        &self,
+        post_id: i64,
+        asset_id: uuid::Uuid,
+    ) -> crate::Result<crate::app::file_asset::service::DownloadTicket> {
+        let mut conn = self.db.acquire_conn(crate::here!()).await?;
+        if !crate::app::board::repository::post_attachment::is_downloadable(
+            &mut conn.handle(),
+            post_id,
+            asset_id,
+        )
+        .await?
+        {
+            return Err(
+                crate::Error::new(crate::Code::NotFound, "Post attachment not found")
+                    .at(crate::here!()),
+            );
+        }
+        self.service
+            .prepare_download(&mut conn.handle(), asset_id)
+            .await
+    }
+}
+
+pub mod endpoint {
     use axum::extract::State;
     use uuid::Uuid;
 
     use crate::app::auth::claims::UserClaims;
-    use crate::app::board::repository::post_attachment;
     use crate::app::file_asset::service::DownloadTicket;
     use crate::app::http::extract::ApiPath;
     use crate::app::http::response::ApiResult;
-    use crate::app::{Container, DatabaseExt as _};
-    use crate::{Code, Error};
 
     pub async fn handler(
-        State(container): State<Arc<Container>>,
+        State(usecase): State<super::UseCase>,
         _caller: UserClaims,
         ApiPath((post_id, asset_id)): ApiPath<(i64, Uuid)>,
     ) -> ApiResult<DownloadTicket> {
-        let mut conn = container.db.acquire_conn(crate::here!()).await?;
-        if !post_attachment::is_downloadable(&mut conn.handle(), post_id, asset_id).await? {
-            return Err(Error::new(Code::NotFound, "Post attachment not found")
-                .at(crate::here!())
-                .into());
-        }
-        Ok(container
-            .file_asset_service
-            .prepare_download(&mut conn.handle(), asset_id)
-            .await?
-            .into())
+        Ok(usecase.execute(post_id, asset_id).await?.into())
     }
 }
 

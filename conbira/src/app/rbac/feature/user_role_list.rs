@@ -1,32 +1,43 @@
-pub mod endpoint {
-    use std::sync::Arc;
+use std::sync::Arc;
 
+use crate::app::DatabaseExt as _;
+use crate::app::db::Database;
+#[derive(Clone)]
+pub struct UseCase {
+    db: Arc<Database>,
+}
+impl UseCase {
+    pub fn new(db: Arc<Database>) -> Self { Self { db } }
+    pub async fn execute(
+        &self,
+        user_id: i64,
+    ) -> crate::Result<Vec<crate::app::rbac::entity::Role>> {
+        let mut connection = self.db.acquire_conn(crate::here!()).await?;
+        let mut handle = connection.handle();
+        if crate::app::auth::repository::user::find_by_id(&mut handle, user_id)
+            .await?
+            .is_none()
+        {
+            return Err(
+                crate::Error::new(crate::Code::NotFound, "User not found").at(crate::here!())
+            );
+        }
+        crate::app::rbac::repository::user_role::list_by_user_id(&mut handle, user_id).await
+    }
+}
+
+pub mod endpoint {
     use axum::extract::State;
 
     use crate::app::auth::claims::UserClaims;
-    use crate::app::auth::repository::user;
     use crate::app::http::extract::ApiPath;
     use crate::app::http::response::ApiResult;
-    use crate::app::rbac::entity::Role;
-    use crate::app::rbac::repository::user_role;
-    use crate::app::{Container, DatabaseExt as _};
-    use crate::{Code, Error};
-
-    pub type ResponseData = Vec<Role>;
-
     pub async fn handler(
-        State(container): State<Arc<Container>>,
+        State(usecase): State<super::UseCase>,
         claims: UserClaims,
         ApiPath(user_id): ApiPath<i64>,
-    ) -> ApiResult<ResponseData> {
+    ) -> ApiResult<Vec<crate::app::rbac::entity::Role>> {
         claims.require_permission("rbac.read", crate::here!())?;
-        let mut connection = container.db.acquire_conn(crate::here!()).await?;
-        let mut handle = connection.handle();
-        if user::find_by_id(&mut handle, user_id).await?.is_none() {
-            return Err(Error::new(Code::NotFound, "User not found")
-                .at(crate::here!())
-                .into());
-        }
-        Ok((user_role::list_by_user_id(&mut handle, user_id).await?).into())
+        Ok(usecase.execute(user_id).await?.into())
     }
 }

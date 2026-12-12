@@ -1,14 +1,36 @@
-pub mod endpoint {
-    use std::sync::Arc;
+pub struct Output {
+    pub post: crate::app::board::entity::PostDetail,
+    pub attachments: Vec<crate::app::file_asset::FileAssetSummary>,
+}
+use std::sync::Arc;
 
+use crate::app::DatabaseExt as _;
+use crate::app::db::Database;
+#[derive(Clone)]
+pub struct UseCase {
+    db: Arc<Database>,
+}
+impl UseCase {
+    pub fn new(db: Arc<Database>) -> Self { Self { db } }
+    pub async fn execute(&self, id: i64) -> crate::Result<Output> {
+        let mut conn = self.db.acquire_conn(crate::here!()).await?;
+        let post = crate::app::board::repository::post::find_by_id(&mut conn.handle(), id)
+            .await?
+            .ok_or_else(|| {
+                crate::Error::new(crate::Code::NotFound, "Post not found").at(crate::here!())
+            })?;
+        let attachments =
+            crate::app::board::repository::post_attachment::list(&mut conn.handle(), id).await?;
+        Ok(Output { post, attachments })
+    }
+}
+
+pub mod endpoint {
     use axum::extract::State;
 
     use crate::app::board::entity::PostDetail;
-    use crate::app::board::repository::{post, post_attachment};
     use crate::app::http::extract::ApiPath;
     use crate::app::http::response::ApiResult;
-    use crate::app::{Container, DatabaseExt as _};
-    use crate::{Code, Error};
 
     #[derive(serde::Serialize)]
     pub struct ResponseData {
@@ -18,15 +40,15 @@ pub mod endpoint {
     }
 
     pub async fn handler(
-        State(container): State<Arc<Container>>,
+        State(usecase): State<super::UseCase>,
         ApiPath(id): ApiPath<i64>,
     ) -> ApiResult<ResponseData> {
-        let mut conn = container.db.acquire_conn(crate::here!()).await?;
-        let post = post::find_by_id(&mut conn.handle(), id)
-            .await?
-            .ok_or_else(|| Error::new(Code::NotFound, "Post not found").at(crate::here!()))?;
-        let attachments = post_attachment::list(&mut conn.handle(), id).await?;
-        Ok(ResponseData { post, attachments }.into())
+        let result = usecase.execute(id).await?;
+        Ok(ResponseData {
+            post: result.post,
+            attachments: result.attachments,
+        }
+        .into())
     }
 }
 
