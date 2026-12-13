@@ -183,7 +183,7 @@ mod tests {
                 }).await?;
                 let refresh = || fixture.jwt.refresh(&tokens.refresh_token);
                 let mut conn = fixture.db.conn().await?;
-                sqlx::query("UPDATE conbira_auth_refresh_tokens SET expires_at = CURRENT_TIMESTAMP - INTERVAL '1 second'").execute(conn.handle().conn()).await?;
+                sqlx::query("UPDATE conbira_auth_refresh_tokens SET expires_at = CURRENT_TIMESTAMP - INTERVAL '1 day'").execute(conn.handle().conn()).await?;
                 drop(conn);
                 assert_eq!(
                     refresh().await.err().unwrap().code,
@@ -277,7 +277,7 @@ mod tests {
                 .fetch_one(conn.handle().conn())
                 .await?;
                 assert!(capped);
-                sqlx::query("UPDATE conbira_auth_refresh_tokens SET absolute_expires_at = CURRENT_TIMESTAMP - INTERVAL '1 second', expires_at = CURRENT_TIMESTAMP + INTERVAL '1 day'")
+                sqlx::query("UPDATE conbira_auth_refresh_tokens SET absolute_expires_at = CURRENT_TIMESTAMP - INTERVAL '1 day', expires_at = CURRENT_TIMESTAMP + INTERVAL '1 day'")
                     .execute(conn.handle().conn()).await?;
                 drop(conn);
                 assert_eq!(
