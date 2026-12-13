@@ -27,11 +27,11 @@ mod id {
     }
 
     #[test]
-    fn preserves_v2_cache_keys() -> crate::Result<()> {
+    fn preserves_v1_cache_keys() -> crate::Result<()> {
         let id = SessionId::parse(&"A".repeat(43))?;
         assert_eq!(
             id.cache_key(),
-            "conbira:auth:session:v2:DwBzhbb51LfusnSGBa_hqYSgo7-j8BTQnip4TOnlzRo"
+            "conbira:auth:session:v1:DwBzhbb51LfusnSGBa_hqYSgo7-j8BTQnip4TOnlzRo"
         );
         Ok(())
     }
