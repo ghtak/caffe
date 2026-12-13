@@ -27,10 +27,7 @@ pub(crate) async fn run(options: option::CliOptions) -> Result<()> {
         .at(conbira::here!()));
     }
     if let Some(option::Command::Dek { command }) = &command {
-        return crate::config_cli::dek(&common, command).await;
-    }
-    if let Some(option::Command::Config { command }) = &command {
-        return crate::config_cli::config(&common, command).await;
+        return crate::dek::run(&common, command).await;
     }
     if let Some(option::Command::Kek { command }) = &command {
         return kek(command, common.env_file.as_deref());

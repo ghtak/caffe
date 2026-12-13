@@ -25,7 +25,7 @@
 - **인증 연계** — 로컬·Google OIDC 로그인, JWT와 캐시 기반 세션 인증
 - **기본 게시판** — 게시글 작성·조회·수정·검색, 댓글 관리와 첨부파일
 - **파일 관리** — S3 호환 스토리지 기반 업로드·다운로드, 파일 목록 조회·삭제
-- **DB 기반 설정** — CLI로 설정을 적용하고, 민감한 구성 요소는 DEK로 암호화
+- **배포 설정** — TOML과 환경변수로 구성하고, 운영 비밀값은 배포 환경의 Secret으로 주입
 - **웹 프런트엔드** — React·TypeScript 기반 Conbira UI
 - **AI 개발 워크플로우** — 요구사항 정리부터 설계·구현·테스트·코드 리뷰·커밋까지 지원하는 [에이전트 스킬](.agents/skills/) 포함
 
@@ -54,17 +54,14 @@ docker compose -f tests/docker/docker-compose.yml up -d --wait postgres valkey r
 ### 2. 키와 환경변수 준비
 
 ```sh
-just conbira-cli-kek-generate kek-2026-11
 just conbira-cli-generate-ed25519
 ```
 
-출력된 키 값을 `conbira/.env`에 넣고 DB·캐시·S3 연결값을 설정합니다. 생성 명령은 파일을 자동 수정하지 않습니다. 현재 KMS 제공자는 `local`이며 KEK를 외부에서 주입합니다.
+출력된 키 값을 `conbira/.env`에 넣고 DB·캐시·S3 연결값을 설정합니다. 생성 명령은 파일을 자동 수정하지 않습니다.
 
 ```dotenv
 CONBIRA_DATABASE__URL=postgres://postgres:postgres@localhost:5432/conbira
 CONBIRA_CACHE__URL=redis://localhost:6379
-CONBIRA_KMS__KEYS=<KEK 생성 명령의 출력값>
-CONBIRA_KMS__PRIMARY_KEK_ID=kek-2026-11
 CONBIRA_AUTH__JWT__ED25519__PRIVATE_KEY=<Base64 PEM>
 CONBIRA_AUTH__JWT__ED25519__PUBLIC_KEY=<Base64 PEM>
 CONBIRA_FILE_ASSET__S3__ACCESS_KEY_ID=rustfsadmin
@@ -72,14 +69,12 @@ CONBIRA_FILE_ASSET__S3__SECRET_ACCESS_KEY=rustfspasswd
 CONBIRA_FILE_ASSET__S3__ENDPOINT=http://localhost:19000
 ```
 
-[config-cli.toml](conbira/config-cli.toml)의 앱 설정도 확인합니다. 파일 업로드를 사용하려면 설정의 S3 버킷을 스토리지에 준비합니다.
+[config.toml](conbira/config.toml)의 앱 설정을 확인합니다. 파일 업로드를 사용하려면 설정의 S3 버킷을 스토리지에 준비합니다.
 
-### 3. 설정 저장과 서버 실행
+### 3. DB 마이그레이션과 서버 실행
 
 ```sh
 just conbira-cli-migration
-just conbira-cli-dek-generate config-2026-11 --description "설정 암호화"
-just conbira-cli-config-apply-all config-2026-11
 just conbira-app
 ```
 
@@ -96,42 +91,29 @@ just conbira-ui-dev
 
 | 위치 | 용도 |
 | --- | --- |
-| [conbira/config.toml](conbira/config.toml) | 서버 부트스트랩: `trace`, `database`, `kms` |
-| [conbira/config-cli.toml](conbira/config-cli.toml) | CLI에서 DB에 적용할 전체 설정 |
-| `conbira/.env` 또는 실행 환경 | 키·접속값 등 환경별 주입값 |
-| DB | 서버가 시작할 때 읽는 앱 설정 |
+| [conbira/config.toml](conbira/config.toml) | 서버와 관리 CLI의 기본 설정 파일 |
+| `conbira/.env` | 로컬 개발용 환경변수 |
+| 실행 환경 | 운영 Secret에서 주입하는 비밀값과 배포별 환경변수 |
 
-실행 환경의 값이 `.env`보다 우선합니다. `CONBIRA_` 접두어와 `__`로 TOML 항목을 재정의합니다. 파일 경로는 `--config`, 환경변수 파일은 `--env-file`로 지정할 수 있습니다.
+설정 우선순위는 실행 환경, `.env`, TOML 순입니다. `CONBIRA_` 접두어와 `__`로 TOML 항목을 재정의합니다. 파일 경로는 `--config`, 환경변수 파일은 `--env-file`로 지정할 수 있습니다.
 
-### 적용과 조회
+운영에서는 DB·캐시 접속 정보, KMS 키 목록, S3 자격 증명, JWT와 TLS의 개인 키, Google OIDC 클라이언트 시크릿을 배포 환경의 Secret에 등록하고 `CONBIRA_*` 환경변수로 주입합니다. 예를 들어 `auth.google_oidc.client_secret`은 `CONBIRA_AUTH__GOOGLE_OIDC__CLIENT_SECRET`에 매핑합니다. JWT 키 쌍과 TLS 인증서·개인 키의 환경변수에는 Base64로 인코딩한 PEM을 사용합니다.
 
-```sh
-# 전체 앱 설정 갱신
-just conbira-cli-config-apply-all config-2026-11
+### 기존 DB 설정에서 전환
 
-# 선택한 구성 요소만 갱신
-just conbira-cli-config-apply --key http
-just conbira-cli-config-apply --key auth --dek-id config-2026-11
+1. 업그레이드 전에 현재 배포의 설정 원본과 Secret을 확인합니다. DB에만 있는 설정값은 기존 버전의 CLI로 확인해 이전할 값을 확보합니다.
+2. `trace`, `database`, `cache`, `http`, `auth`, `file_asset`과 사용 중인 `tls` 설정을 새 `config.toml`에 맞춰 구성합니다. 비밀값은 배포 환경의 Secret에 등록합니다. 기존 JWT 서명 키는 같은 값을 주입합니다. KMS를 사용하는 배포에서는 기존 KEK 목록과 기본 KEK ID를 유지합니다.
+3. 설정과 Secret을 연결해 새 버전을 배포하고 서버를 재시작합니다. 기동, 로그인, 파일 업로드와 다운로드를 확인합니다. 이후 설정 변경도 서버 재시작 시 반영됩니다.
 
-# 저장된 설정 조회
-just conbira-cli-config-show http
-just conbira-cli-config-show auth --show-secret
-```
+새 버전은 TOML과 환경변수에서 설정을 읽습니다. 이전 설정이 담긴 테이블과 행은 DB에 보존됩니다.
 
-| 구성 요소 | 전체 적용 | 저장 방식 |
-| --- | --- | --- |
-| `http` | 필수 | 평문 |
-| `cache`, `auth`, `file_asset` | 필수 | DEK 암호화 |
-| `tls` | 설정된 경우 포함 | DEK 암호화 |
-| `trace`, `database`, `kms` | 대상 제외 | 외부 설정 사용 |
+### KMS 키 관리
 
-`apply`는 TOML과 환경변수를 합친 현재 값을 DB에 갱신합니다. 민감한 구성 요소는 전체 내용을 암호화합니다. 실행 중인 서버에 반영하려면 서버를 재시작합니다. 전체 적용에서 TLS를 생략해도 기존 DB의 TLS 설정은 삭제하지 않습니다.
-
-구성 요소 정책은 [component.rs](conbira/src/config/component.rs)에서 관리합니다. 새 구성 요소를 추가하거나 필수·선택 타입을 변경할 때는 [Config와 DB 로딩 코드](conbira/src/config.rs)도 수정합니다.
+`just conbira-cli-kek-generate <id>`는 초기 KEK 목록과 기본 KEK ID를 출력합니다. 로컬 `.env` 또는 운영 Secret에 각각 `CONBIRA_KMS__KEYS`와 `CONBIRA_KMS__PRIMARY_KEK_ID`로 등록합니다. `just conbira-cli-kek-add <id>`는 기존 목록과 기본 KEK ID를 읽고 새 키를 포함한 목록을 출력합니다. `just conbira-cli-dek-generate <id>`는 `config.toml`의 `[kms]` 설정을 사용해 현재 기본 KEK로 보호한 DEK를 DB에 저장합니다.
 
 ### 인증 설정과 모듈
 
-인증 설정은 `auth` 한 건으로 암호화해 저장합니다. [인증 모듈](conbira/src/app/auth/mod.rs)에서 각 설정과 같은 이름의 하위 모듈을 연결합니다.
+[인증 모듈](conbira/src/app/auth/mod.rs)에서 각 설정과 같은 이름의 하위 모듈을 연결합니다.
 
 | 설정 | 구현 위치 | 용도 |
 | --- | --- | --- |

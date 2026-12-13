@@ -3,7 +3,6 @@ use std::path::PathBuf;
 use clap::{Parser, Subcommand};
 
 #[derive(Parser)]
-#[command(mut_arg("config", |arg| arg.default_value("config-cli.toml")))]
 pub(crate) struct CliOptions {
     #[command(flatten)]
     pub common: conbira::option::Options,
@@ -28,11 +27,6 @@ pub(crate) enum Command {
     Dek {
         #[command(subcommand)]
         command: DekCommand,
-    },
-    /// Manage component TOML configuration.
-    Config {
-        #[command(subcommand)]
-        command: ConfigCommand,
     },
     /// Generate or add a key-encryption key.
     Kek {
@@ -84,33 +78,6 @@ pub(crate) enum DekCommand {
     },
 }
 
-#[derive(Subcommand)]
-pub(crate) enum ConfigCommand {
-    /// Apply selected components from the configured TOML and environment.
-    Apply {
-        #[arg(
-            long,
-            required_unless_present = "all",
-            conflicts_with = "all",
-            value_delimiter = ','
-        )]
-        key: Vec<String>,
-        /// Apply all required components and TLS when configured.
-        #[arg(long)]
-        all: bool,
-        #[arg(long)]
-        dek_id: Option<String>,
-    },
-    /// Print a stored component TOML document.
-    Show {
-        #[arg(long)]
-        key: String,
-        /// Permit displaying a protected component.
-        #[arg(long)]
-        show_secret: bool,
-    },
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -119,9 +86,9 @@ mod tests {
         use super::*;
 
         #[test]
-        fn cli_uses_its_own_configuration_by_default() {
+        fn cli_uses_the_server_configuration_by_default() {
             let options = CliOptions::try_parse_from(["conbira-cli"]).unwrap();
-            assert_eq!(options.common.config, PathBuf::from("config-cli.toml"));
+            assert_eq!(options.common.config, PathBuf::from("config.toml"));
             let options =
                 CliOptions::try_parse_from(["conbira-cli", "--config", "custom.toml"]).unwrap();
             assert_eq!(options.common.config, PathBuf::from("custom.toml"));

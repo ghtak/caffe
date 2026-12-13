@@ -5,24 +5,9 @@
 //! `context.container()`를 사용한다. Fixture는 시나리오 데이터만 준비한다.
 
 use std::future::Future;
-use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use crate::app::Container;
-
-struct TestDir(PathBuf);
-
-impl TestDir {
-    fn new() -> std::io::Result<Self> {
-        let path = std::env::temp_dir().join(format!("conbira-test-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir(&path)?;
-        Ok(Self(path))
-    }
-}
-
-impl Drop for TestDir {
-    fn drop(&mut self) { let _ = std::fs::remove_dir_all(&self.0); }
-}
 
 pub(crate) fn jwt_service(
     issuer: &str,
@@ -46,7 +31,6 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0012_rbac.sql"),
     include_str!("../migrations/0014_file_asset.sql"),
     include_str!("../migrations/0022_dek.sql"),
-    include_str!("../migrations/0023_app_configs.sql"),
 ];
 
 /// 테스트 설정과 독립 DB 스키마의 수명을 소유한다.
@@ -54,7 +38,6 @@ pub(crate) struct TestContext {
     pub db: Arc<crate::app::db::Database>,
     schema: String,
     pub config: crate::config::Config,
-    _dir: TestDir,
 }
 
 impl TestContext {
@@ -91,21 +74,8 @@ impl TestContext {
             }),
             max_connections,
         };
-        let dir = TestDir::new()?;
-        let config_path = dir.0.join("config.toml");
-        let config_text = std::fs::read_to_string(Path::new(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/config-cli.toml"
-        )))?;
-        let config_text = config_text
-            .replace(
-                "keys = \"\"",
-                "keys = 'test-kek:AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE='",
-            )
-            .replace("primary_kek_id = \"\"", "primary_kek_id = 'test-kek'");
-        std::fs::write(&config_path, config_text)?;
-        let mut app_config =
-            crate::config::Config::load(&config_path, Some(&dir.0.join("missing.env")))?;
+        let mut app_config: crate::config::Config =
+            espr::config::load(concat!(env!("CARGO_MANIFEST_DIR"), "/config.toml"), None)?;
         app_config.cache.url =
             std::env::var("CAFFE_CACHE_URL").unwrap_or_else(|_| "redis://192.168.1.20:6379".into());
         app_config.auth.jwt.as_mut().unwrap().ed25519 =
@@ -129,7 +99,6 @@ impl TestContext {
             db: Arc::new(db),
             schema,
             config: app_config,
-            _dir: dir,
         };
         let setup = async {
             let mut conn = database.db.conn().await?;
