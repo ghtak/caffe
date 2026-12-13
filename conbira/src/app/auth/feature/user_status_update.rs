@@ -37,7 +37,7 @@ impl UseCase {
 pub mod endpoint {
     use axum::extract::State;
 
-    use crate::app::auth::claims::UserClaims;
+    use crate::app::auth::AuthenticatedUser;
     use crate::app::auth::entity::UserStatus;
     use crate::app::http::extract::{ApiJson, ApiPath};
     use crate::app::http::response::{ApiResponse, ApiResult};
@@ -49,11 +49,11 @@ pub mod endpoint {
 
     pub async fn handler(
         State(usecase): State<super::UseCase>,
-        claims: UserClaims,
+        caller: AuthenticatedUser,
         ApiPath(id): ApiPath<i64>,
         ApiJson(request): ApiJson<RequestBody>,
     ) -> ApiResult<()> {
-        claims.require_permission("auth.user.manage", crate::here!())?;
+        caller.require_permission("auth.user.manage", crate::here!())?;
         usecase
             .execute(super::Command::new(id, request.status))
             .await?;

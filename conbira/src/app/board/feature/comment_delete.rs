@@ -25,13 +25,13 @@ impl UseCase {
 pub mod endpoint {
     use axum::extract::State;
 
-    use crate::app::auth::claims::UserClaims;
+    use crate::app::auth::AuthenticatedUser;
     use crate::app::http::extract::ApiPath;
     use crate::app::http::response::{ApiResponse, ApiResult};
 
     pub async fn handler(
         State(usecase): State<super::UseCase>,
-        caller: UserClaims,
+        caller: AuthenticatedUser,
         ApiPath(id): ApiPath<i64>,
     ) -> ApiResult<()> {
         usecase.execute(id, caller.id).await?;
@@ -46,7 +46,7 @@ mod tests {
         use axum::http::{Request, StatusCode};
         use tower::ServiceExt as _;
 
-        use crate::app::auth::claims::UserClaims;
+        use crate::app::auth::AuthenticatedUser;
         use crate::app::auth::entity::UserStatus;
 
         #[tokio::test]
@@ -59,7 +59,7 @@ mod tests {
                 drop(conn);
                 let container = std::sync::Arc::new(context.container().await?);
                 let router = crate::app::http::router(container.clone())?;
-                let token = |id: i64| -> anyhow::Result<String> { Ok(container.jwt_token_service.issue(&id.to_string(), UserClaims::new(id, UserStatus::Active, vec![]).try_into()?)?.token) };
+                let token = |id: i64| -> anyhow::Result<String> { Ok(container.test_jwt().access.issue(&id.to_string(), AuthenticatedUser::new(id, UserStatus::Active, vec![]).try_into()?)?.token) };
                 for (id, expected) in [(2, StatusCode::NOT_FOUND), (1, StatusCode::OK), (1, StatusCode::NOT_FOUND)] {
                     let response = router.clone().oneshot(Request::delete("/api/board/comments/1").header("Authorization", format!("Bearer {}", token(id)?)).body(Body::empty())?).await?;
                     assert_eq!(response.status(), expected);

@@ -35,13 +35,21 @@ bind_addr = "127.0.0.1:18080"
 # cert_chain = ""
 # private_key = ""
 
-[argon2]
-memory_kib = 19456
-iterations = 2
-parallelism = 1
-output_len = 32
+# For JWT only omit auth.session. For sessions only omit the entire auth.jwt tree.
+[auth.session]
+ttl_seconds = 3600
 
-[auth.refresh_token]
+[auth.jwt]
+issuer = "conbira"
+audience = "conbira"
+access_token_ttl_seconds = 900
+
+[auth.jwt.ed25519]
+# Set CONBIRA_AUTH__JWT__ED25519__PRIVATE_KEY and CONBIRA_AUTH__JWT__ED25519__PUBLIC_KEY to Base64-encoded PEM.
+private_key = ""
+public_key = ""
+
+[auth.jwt.refresh_token]
 ttl_seconds = 604800
 absolute_ttl_seconds = 2592000
 
@@ -49,15 +57,11 @@ absolute_ttl_seconds = 2592000
 max_concurrency = 4
 wait_timeout_seconds = 5
 
-[jwt]
-issuer = "conbira"
-audience = "conbira"
-access_token_ttl_seconds = 900
-
-[ed25519]
-# Set CONBIRA_ED25519__PRIVATE_KEY and CONBIRA_ED25519__PUBLIC_KEY to Base64-encoded PEM.
-private_key = ""
-public_key = ""
+[auth.password_hash.argon2]
+memory_kib = 19456
+iterations = 2
+parallelism = 1
+output_len = 32
 
 [file_asset]
 max_size_bytes = 52428800

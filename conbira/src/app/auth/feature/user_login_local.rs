@@ -1,11 +1,10 @@
 use std::sync::Arc;
 
+use crate::app::auth::password_hash::PasswordHashService;
 use crate::app::auth::repository::identity;
-use crate::app::auth::service::login_tokens::{self, LoginTokens};
-use crate::app::auth::service::password_hash::PasswordHashService;
-use crate::app::auth::service::refresh_token::RefreshTokenService;
 use crate::app::db::{Database, DatabaseExt};
 
+#[derive(serde::Deserialize)]
 pub struct Command {
     pub email: String,
     pub password: String,
@@ -16,26 +15,20 @@ pub struct UseCase {
     db: Arc<Database>,
     password_hasher: Arc<PasswordHashService>,
     dummy_password_hash: Arc<str>,
-    jwt_token_service: Arc<espr::jwt::TokenService>,
-    refresh_token_service: Arc<RefreshTokenService>,
 }
 impl UseCase {
     pub fn new(
         db: Arc<Database>,
         password_hasher: Arc<PasswordHashService>,
         dummy_password_hash: Arc<str>,
-        jwt_token_service: Arc<espr::jwt::TokenService>,
-        refresh_token_service: Arc<RefreshTokenService>,
     ) -> Self {
         Self {
             db,
             password_hasher,
             dummy_password_hash,
-            jwt_token_service,
-            refresh_token_service,
         }
     }
-    pub async fn execute(&self, command: Command) -> crate::Result<LoginTokens> {
+    pub async fn execute(&self, command: Command) -> crate::Result<i64> {
         let unauthorized = |at| {
             crate::Error::new(
                 crate::Code::Unauthorized,
@@ -67,56 +60,22 @@ impl UseCase {
             return Err(unauthorized(crate::here!()));
         }
         let identity = identity.ok_or_else(|| unauthorized(crate::here!()))?;
-        login_tokens::issue(
-            &self.db,
-            &self.jwt_token_service,
-            &self.refresh_token_service,
-            identity.user_id,
-        )
-        .await
+        Ok(identity.user_id)
     }
 }
 
-pub mod endpoint {
-    use axum::extract::State;
+impl espr::validate::Validate for Command {
+    type Error = crate::Error;
 
-    use crate::app::http::extract::ApiJson;
-    use crate::app::http::response::ApiResult;
-
-    #[derive(serde::Deserialize)]
-    pub struct RequestBody {
-        pub email: String,
-        pub password: String,
-    }
-
-    impl espr::validate::Validate for RequestBody {
-        type Error = crate::Error;
-
-        fn validate(&self) -> crate::Result<()> {
-            if self.email.trim().is_empty() || self.password.is_empty() {
-                return Err(crate::Error::new(
-                    crate::Code::InvalidRequest,
-                    "Email and password are required",
-                )
-                .at(crate::here!()));
-            }
-            Ok(())
+    fn validate(&self) -> crate::Result<()> {
+        if self.email.trim().is_empty() || self.password.is_empty() {
+            return Err(crate::Error::new(
+                crate::Code::InvalidRequest,
+                "Email and password are required",
+            )
+            .at(crate::here!()));
         }
-    }
-
-    pub type ResponseData = crate::app::auth::service::login_tokens::LoginTokens;
-
-    pub async fn handler(
-        State(usecase): State<super::UseCase>,
-        ApiJson(request): ApiJson<RequestBody>,
-    ) -> ApiResult<ResponseData> {
-        let tokens = usecase
-            .execute(super::Command {
-                email: request.email,
-                password: request.password,
-            })
-            .await?;
-        Ok(tokens.into())
+        Ok(())
     }
 }
 
@@ -127,63 +86,56 @@ mod tests {
     use espr::hash::PasswordHasher as _;
 
     use super::Command;
-
-    async fn execute(
-        db: &Arc<Database>,
-        password_service: &Arc<auth::service::password_hash::PasswordHashService>,
-        dummy_hash: &str,
-        jwt: &Arc<espr::jwt::TokenService>,
-        refresh: &Arc<auth::service::refresh_token::RefreshTokenService>,
-        command: Command,
-    ) -> crate::Result<auth::service::login_tokens::LoginTokens> {
-        super::UseCase::new(
-            Arc::clone(db),
-            Arc::clone(password_service),
-            Arc::from(dummy_hash),
-            Arc::clone(jwt),
-            Arc::clone(refresh),
-        )
-        .execute(command)
-        .await
-    }
+    use crate::app::auth;
     use crate::app::auth::feature::user_create_local;
-    use crate::app::auth::{self};
     use crate::app::db::Database;
 
     struct LoginFixture {
         db: Arc<Database>,
-        password_service: Arc<auth::service::password_hash::PasswordHashService>,
+        password_service: Arc<auth::password_hash::PasswordHashService>,
         dummy_hash: String,
-        jwt: Arc<espr::jwt::TokenService>,
-        refresh: Arc<auth::service::refresh_token::RefreshTokenService>,
+        jwt: auth::jwt::JwtService,
     }
 
     impl LoginFixture {
+        async fn login(&self, command: Command) -> crate::Result<auth::jwt::LoginTokens> {
+            let id = super::UseCase::new(
+                Arc::clone(&self.db),
+                Arc::clone(&self.password_service),
+                Arc::from(self.dummy_hash.as_str()),
+            )
+            .execute(command)
+            .await?;
+            self.jwt.issue(id).await
+        }
+
         async fn new(context: &crate::test_support::TestContext) -> anyhow::Result<Self> {
             let db = Arc::clone(&context.db);
             let jwt = crate::test_support::jwt_service("test", "test", 900)?;
-            let refresh = auth::service::refresh_token::RefreshTokenService::new(
-                auth::service::refresh_token::Config {
+            let refresh = auth::jwt::refresh_token::RefreshTokenService::new(
+                auth::jwt::refresh_token::Config {
                     ttl_seconds: 604800,
                     absolute_ttl_seconds: 2592000,
                 },
             );
             let hasher = Arc::new(espr::hash::argon2::Hasher::new(&Default::default())?);
-            let password_service =
-                crate::app::auth::service::password_hash::PasswordHashService::new(
-                    Arc::clone(&hasher),
-                    &crate::app::auth::service::password_hash::Config {
-                        max_concurrency: 4,
-                        wait_timeout_seconds: 5,
-                    },
-                )?;
+            let password_service = crate::app::auth::password_hash::PasswordHashService::new(
+                &crate::app::auth::password_hash::Config {
+                    argon2: Default::default(),
+                    max_concurrency: 4,
+                    wait_timeout_seconds: 5,
+                },
+            )?;
             let dummy_hash = hasher.hash("dummy login password")?;
             Ok(Self {
-                db,
+                db: Arc::clone(&db),
                 password_service: Arc::new(password_service),
                 dummy_hash,
-                jwt: Arc::new(jwt),
-                refresh: Arc::new(refresh),
+                jwt: auth::jwt::JwtService {
+                    db,
+                    access: Arc::new(jwt),
+                    refresh_tokens: Arc::new(refresh),
+                },
             })
         }
 
@@ -223,159 +175,117 @@ mod tests {
         #[tokio::test]
         async fn refresh_rejects_expired_token_and_inactive_user() -> anyhow::Result<()> {
             crate::test_support::TestContext::run(4, move |context| async move {
-            let fixture = LoginFixture::new(&context).await?;
-            fixture.create_user(UserStatus::Active).await?;
-            let tokens = execute(
-                &fixture.db,
-                &fixture.password_service,
-                &fixture.dummy_hash,
-                &fixture.jwt,
-                &fixture.refresh,
-                Command {
+                let fixture = LoginFixture::new(&context).await?;
+                fixture.create_user(UserStatus::Active).await?;
+                let tokens = fixture.login(Command {
                     email: "alice@example.com".into(),
                     password: "secret".into(),
-                },
-            )
-            .await?;
-            let refresh = || async {
-                crate::app::auth::feature::user_token_refresh::UseCase::new(
-                    Arc::clone(&fixture.db), Arc::clone(&fixture.jwt), Arc::clone(&fixture.refresh),
-                ).execute(&tokens.refresh_token).await
-            };
-            let mut conn = fixture.db.conn().await?;
-            sqlx::query("UPDATE conbira_auth_refresh_tokens SET expires_at = CURRENT_TIMESTAMP - INTERVAL '1 second'").execute(conn.handle().conn()).await?;
-            drop(conn);
-            assert_eq!(
-                refresh().await.err().unwrap().code,
-                crate::Code::Unauthorized
-            );
-            let mut conn = fixture.db.conn().await?;
-            sqlx::query("UPDATE conbira_auth_refresh_tokens SET expires_at = CURRENT_TIMESTAMP + INTERVAL '1 day'").execute(conn.handle().conn()).await?;
-            sqlx::query("UPDATE conbira_auth_users SET status = 'inactive'")
-                .execute(conn.handle().conn())
-                .await?;
-            drop(conn);
-            assert_eq!(
-                refresh().await.err().unwrap().code,
-                crate::Code::Unauthorized
-            );
-            assert_eq!(fixture.refresh_token_count().await?, 1);
-            Ok(())
-
-}).await
+                }).await?;
+                let refresh = || fixture.jwt.refresh(&tokens.refresh_token);
+                let mut conn = fixture.db.conn().await?;
+                sqlx::query("UPDATE conbira_auth_refresh_tokens SET expires_at = CURRENT_TIMESTAMP - INTERVAL '1 second'").execute(conn.handle().conn()).await?;
+                drop(conn);
+                assert_eq!(
+                    refresh().await.err().unwrap().code,
+                    crate::Code::Unauthorized
+                );
+                let mut conn = fixture.db.conn().await?;
+                sqlx::query("UPDATE conbira_auth_refresh_tokens SET expires_at = CURRENT_TIMESTAMP + INTERVAL '1 day'").execute(conn.handle().conn()).await?;
+                sqlx::query("UPDATE conbira_auth_users SET status = 'inactive'")
+                    .execute(conn.handle().conn())
+                    .await?;
+                drop(conn);
+                assert_eq!(
+                    refresh().await.err().unwrap().code,
+                    crate::Code::Unauthorized
+                );
+                assert_eq!(fixture.refresh_token_count().await?, 1);
+                Ok(())
+            }).await
         }
 
         #[tokio::test]
         async fn refresh_extends_same_token_only_near_expiration() -> anyhow::Result<()> {
             crate::test_support::TestContext::run(4, move |context| async move {
-            let fixture = LoginFixture::new(&context).await?;
-            fixture.create_user(UserStatus::Active).await?;
-            let tokens = execute(
-                &fixture.db,
-                &fixture.password_service,
-                &fixture.dummy_hash,
-                &fixture.jwt,
-                &fixture.refresh,
-                Command {
+                let fixture = LoginFixture::new(&context).await?;
+                fixture.create_user(UserStatus::Active).await?;
+                let tokens = fixture.login(Command {
                     email: "alice@example.com".into(),
                     password: "secret".into(),
-                },
-            )
-            .await?;
-            let mut conn = fixture.db.conn().await?;
-            let four_days_later = jiff::Timestamp::from_second(jiff::Timestamp::now().as_second() + 4 * 86400)?;
-            sqlx::query("UPDATE conbira_auth_refresh_tokens SET expires_at = $1")
-                .bind(jiff_sqlx::Timestamp::from(four_days_later))
-                .execute(conn.handle().conn()).await?;
-            drop(conn);
-            let refresh = || async {
-                crate::app::auth::feature::user_token_refresh::UseCase::new(
-                    Arc::clone(&fixture.db), Arc::clone(&fixture.jwt), Arc::clone(&fixture.refresh),
-                ).execute(&tokens.refresh_token).await
-            };
-            assert_eq!(refresh().await?.refresh_token, tokens.refresh_token);
-            let mut conn = fixture.db.conn().await?;
-            let remaining: f64 = sqlx::query_scalar("SELECT EXTRACT(EPOCH FROM expires_at)::float8 FROM conbira_auth_refresh_tokens")
-                .fetch_one(conn.handle().conn()).await?;
-            let remaining = remaining - jiff::Timestamp::now().as_second() as f64;
-            // 연장 전에는 4일 부근이며 처리 시간과 초 정밀도 차이는 5분까지 허용한다.
-            assert!((4.0 * 86400.0 - 300.0..=4.0 * 86400.0 + 300.0).contains(&remaining), "remaining: {remaining}");
-            // 갱신 기준인 3일보다 충분히 짧게 설정한다.
-            let two_days_later = jiff::Timestamp::from_second(jiff::Timestamp::now().as_second() + 2 * 86400)?;
-            sqlx::query("UPDATE conbira_auth_refresh_tokens SET expires_at = $1")
-                .bind(jiff_sqlx::Timestamp::from(two_days_later))
-                .execute(conn.handle().conn()).await?;
-            drop(conn);
-            let first = refresh().await?.refresh_token;
-            let second = refresh().await?.refresh_token;
-            assert_eq!(first, tokens.refresh_token);
-            assert_eq!(second, tokens.refresh_token);
-            assert_eq!(fixture.refresh_token_count().await?, 1);
-            let mut conn = fixture.db.conn().await?;
-            let remaining: f64 = sqlx::query_scalar("SELECT EXTRACT(EPOCH FROM expires_at)::float8 FROM conbira_auth_refresh_tokens")
-                .fetch_one(conn.handle().conn()).await?;
-            let remaining = remaining - jiff::Timestamp::now().as_second() as f64;
-            // 갱신 후에는 7일 부근이며 미갱신 값인 2일과 구분한다.
-            assert!((7.0 * 86400.0 - 300.0..=7.0 * 86400.0 + 300.0).contains(&remaining), "remaining: {remaining}");
-            drop(conn);
-            crate::app::auth::feature::user_logout::UseCase::new(
-                Arc::clone(&fixture.db), Arc::clone(&fixture.refresh),
-            ).execute(&tokens.refresh_token)
-            .await?;
-            assert_eq!(
-                refresh().await.err().unwrap().code,
-                crate::Code::Unauthorized
-            );
-            Ok(())
-
-}).await
+                }).await?;
+                let mut conn = fixture.db.conn().await?;
+                let four_days_later = jiff::Timestamp::from_second(jiff::Timestamp::now().as_second() + 4 * 86400)?;
+                sqlx::query("UPDATE conbira_auth_refresh_tokens SET expires_at = $1")
+                    .bind(jiff_sqlx::Timestamp::from(four_days_later))
+                    .execute(conn.handle().conn()).await?;
+                drop(conn);
+                let refresh = || fixture.jwt.refresh(&tokens.refresh_token);
+                assert_eq!(refresh().await?.refresh_token, tokens.refresh_token);
+                let mut conn = fixture.db.conn().await?;
+                let remaining: f64 = sqlx::query_scalar("SELECT EXTRACT(EPOCH FROM expires_at)::float8 FROM conbira_auth_refresh_tokens")
+                    .fetch_one(conn.handle().conn()).await?;
+                let remaining = remaining - jiff::Timestamp::now().as_second() as f64;
+                // 연장 전에는 4일 부근이며 처리 시간과 초 정밀도 차이는 5분까지 허용한다.
+                assert!((4.0 * 86400.0 - 300.0..=4.0 * 86400.0 + 300.0).contains(&remaining), "remaining: {remaining}");
+                // 갱신 기준인 3일보다 충분히 짧게 설정한다.
+                let two_days_later = jiff::Timestamp::from_second(jiff::Timestamp::now().as_second() + 2 * 86400)?;
+                sqlx::query("UPDATE conbira_auth_refresh_tokens SET expires_at = $1")
+                    .bind(jiff_sqlx::Timestamp::from(two_days_later))
+                    .execute(conn.handle().conn()).await?;
+                drop(conn);
+                let first = refresh().await?.refresh_token;
+                let second = refresh().await?.refresh_token;
+                assert_eq!(first, tokens.refresh_token);
+                assert_eq!(second, tokens.refresh_token);
+                assert_eq!(fixture.refresh_token_count().await?, 1);
+                let mut conn = fixture.db.conn().await?;
+                let remaining: f64 = sqlx::query_scalar("SELECT EXTRACT(EPOCH FROM expires_at)::float8 FROM conbira_auth_refresh_tokens")
+                    .fetch_one(conn.handle().conn()).await?;
+                let remaining = remaining - jiff::Timestamp::now().as_second() as f64;
+                // 갱신 후에는 7일 부근이며 미갱신 값인 2일과 구분한다.
+                assert!((7.0 * 86400.0 - 300.0..=7.0 * 86400.0 + 300.0).contains(&remaining), "remaining: {remaining}");
+                drop(conn);
+                fixture.jwt.logout(&tokens.refresh_token).await?;
+                assert_eq!(
+                    refresh().await.err().unwrap().code,
+                    crate::Code::Unauthorized
+                );
+                Ok(())
+            }).await
         }
 
         #[tokio::test]
         async fn refresh_is_capped_at_absolute_expiration_and_rejected_afterward()
         -> anyhow::Result<()> {
             crate::test_support::TestContext::run(4, move |context| async move {
-            let fixture = LoginFixture::new(&context).await?;
-            fixture.create_user(UserStatus::Active).await?;
-            let tokens = execute(
-                &fixture.db,
-                &fixture.password_service,
-                &fixture.dummy_hash,
-                &fixture.jwt,
-                &fixture.refresh,
-                Command {
+                let fixture = LoginFixture::new(&context).await?;
+                fixture.create_user(UserStatus::Active).await?;
+                let tokens = fixture.login(Command {
                     email: "alice@example.com".into(),
                     password: "secret".into(),
-                },
-            )
-            .await?;
-            let mut conn = fixture.db.conn().await?;
-            sqlx::query("UPDATE conbira_auth_refresh_tokens SET expires_at = CURRENT_TIMESTAMP + INTERVAL '1 day', absolute_expires_at = CURRENT_TIMESTAMP + INTERVAL '2 days'")
-                .execute(conn.handle().conn()).await?;
-            drop(conn);
-            let refresh = || async {
-                crate::app::auth::feature::user_token_refresh::UseCase::new(
-                    Arc::clone(&fixture.db), Arc::clone(&fixture.jwt), Arc::clone(&fixture.refresh),
-                ).execute(&tokens.refresh_token).await
-            };
-            assert_eq!(refresh().await?.refresh_token, tokens.refresh_token);
-            let mut conn = fixture.db.conn().await?;
-            let capped: bool = sqlx::query_scalar(
-                "SELECT expires_at = absolute_expires_at FROM conbira_auth_refresh_tokens",
-            )
-            .fetch_one(conn.handle().conn())
-            .await?;
-            assert!(capped);
-            sqlx::query("UPDATE conbira_auth_refresh_tokens SET absolute_expires_at = CURRENT_TIMESTAMP - INTERVAL '1 second', expires_at = CURRENT_TIMESTAMP + INTERVAL '1 day'")
-                .execute(conn.handle().conn()).await?;
-            drop(conn);
-            assert_eq!(
-                refresh().await.err().unwrap().code,
-                crate::Code::Unauthorized
-            );
-            Ok(())
-
-}).await
+                }).await?;
+                let mut conn = fixture.db.conn().await?;
+                sqlx::query("UPDATE conbira_auth_refresh_tokens SET expires_at = CURRENT_TIMESTAMP + INTERVAL '1 day', absolute_expires_at = CURRENT_TIMESTAMP + INTERVAL '2 days'")
+                    .execute(conn.handle().conn()).await?;
+                drop(conn);
+                let refresh = || fixture.jwt.refresh(&tokens.refresh_token);
+                assert_eq!(refresh().await?.refresh_token, tokens.refresh_token);
+                let mut conn = fixture.db.conn().await?;
+                let capped: bool = sqlx::query_scalar(
+                    "SELECT expires_at = absolute_expires_at FROM conbira_auth_refresh_tokens",
+                )
+                .fetch_one(conn.handle().conn())
+                .await?;
+                assert!(capped);
+                sqlx::query("UPDATE conbira_auth_refresh_tokens SET absolute_expires_at = CURRENT_TIMESTAMP - INTERVAL '1 second', expires_at = CURRENT_TIMESTAMP + INTERVAL '1 day'")
+                    .execute(conn.handle().conn()).await?;
+                drop(conn);
+                assert_eq!(
+                    refresh().await.err().unwrap().code,
+                    crate::Code::Unauthorized
+                );
+                Ok(())
+            }).await
         }
 
         #[tokio::test]
@@ -383,26 +293,14 @@ mod tests {
             crate::test_support::TestContext::run(4, move |context| async move {
                 let fixture = LoginFixture::new(&context).await?;
                 fixture.create_user(UserStatus::Active).await?;
-                let tokens = execute(
-                    &fixture.db,
-                    &fixture.password_service,
-                    &fixture.dummy_hash,
-                    &fixture.jwt,
-                    &fixture.refresh,
-                    Command {
+                let tokens = fixture
+                    .login(Command {
                         email: "alice@example.com".into(),
                         password: "secret".into(),
-                    },
-                )
-                .await?;
-                let refreshed = crate::app::auth::feature::user_token_refresh::UseCase::new(
-                    Arc::clone(&fixture.db),
-                    Arc::clone(&fixture.jwt),
-                    Arc::clone(&fixture.refresh),
-                )
-                .execute(&tokens.refresh_token)
-                .await?;
-                let verified = fixture.jwt.verify(&refreshed.access_token)?;
+                    })
+                    .await?;
+                let refreshed = fixture.jwt.refresh(&tokens.refresh_token).await?;
+                let verified = fixture.jwt.access.verify(&refreshed.access_token)?;
                 // 응답 세션은 새 access token에 서명된 클레임과 같다.
                 assert_eq!(refreshed.expires_at, verified.exp);
                 assert_eq!(
@@ -423,18 +321,10 @@ mod tests {
                 crate::test_support::TestContext::run(4, move |context| async move {
 let fixture = LoginFixture::new(&context).await?;
                 let user = fixture.create_user(status).await?;
-                let tokens = execute(
-                    &fixture.db,
-                    &fixture.password_service,
-                    &fixture.dummy_hash,
-                    &fixture.jwt,
-                    &fixture.refresh,
-                    Command {
-                        email: " Alice@Example.com ".into(),
-                        password: "secret".into(),
-                    },
-                )
-                .await?;
+                let tokens = fixture.login(Command {
+                    email: " Alice@Example.com ".into(),
+                    password: "secret".into(),
+                }).await?;
 
                 let mut connection = fixture.db.conn().await?;
                 sqlx::query("DELETE FROM conbira_rbac_user_roles WHERE user_id = $1")
@@ -443,7 +333,7 @@ let fixture = LoginFixture::new(&context).await?;
                     .await?;
                 drop(connection);
 
-                let claims = fixture.jwt.verify(&tokens.access_token)?;
+                let claims = fixture.jwt.access.verify(&tokens.access_token)?;
                 // 발급된 JWT는 역할을 회수한 뒤에도 발급 시점의 역할과 권한을
                 // 담고, 사용자 응답은 같은 사용자를 가리킨다.
                 assert_eq!(claims.sub, user.id.to_string());
@@ -453,19 +343,11 @@ let fixture = LoginFixture::new(&context).await?;
                     serde_json::Value::Object(user_claims),
                     serde_json::json!({"id": user.id, "status": status_claim, "permissions": []})
                 );
-                let new_tokens = execute(
-                    &fixture.db,
-                    &fixture.password_service,
-                    &fixture.dummy_hash,
-                    &fixture.jwt,
-                    &fixture.refresh,
-                    Command {
-                        email: "alice@example.com".into(),
-                        password: "secret".into(),
-                    },
-                )
-                .await?;
-                let new_claims = fixture.jwt.verify(&new_tokens.access_token)?;
+                let new_tokens = fixture.login(Command {
+                    email: "alice@example.com".into(),
+                    password: "secret".into(),
+                }).await?;
+                let new_claims = fixture.jwt.access.verify(&new_tokens.access_token)?;
                 // 역할을 회수한 후 발급한 토큰에는 역할과 권한이 없다.
                 assert!(new_claims.user.get("roles").is_none());
                 assert_eq!(new_claims.user["permissions"], serde_json::json!([]));
@@ -473,7 +355,7 @@ let fixture = LoginFixture::new(&context).await?;
                 let mut connection = fixture.db.conn().await?;
                 let mut tx = connection.begin().await?;
                 let stored_user_id = fixture
-                    .refresh
+                    .jwt.refresh_tokens
                     .find_valid(&mut tx.handle(), &tokens.refresh_token)
                     .await?
                     .map(|record| record.user_id);
@@ -493,18 +375,12 @@ Ok(())
                 crate::test_support::TestContext::run(4, move |context| async move {
                     let fixture = LoginFixture::new(&context).await?;
                     fixture.create_user(status).await?;
-                    let result = execute(
-                        &fixture.db,
-                        &fixture.password_service,
-                        &fixture.dummy_hash,
-                        &fixture.jwt,
-                        &fixture.refresh,
-                        Command {
+                    let result = fixture
+                        .login(Command {
                             email: " Alice@Example.com ".into(),
                             password: "secret".into(),
-                        },
-                    )
-                    .await;
+                        })
+                        .await;
                     // 비활성·탈퇴 계정은 401에 해당하는 오류를 반환하고 토큰을
                     // 저장하지 않는다.
                     assert!(
@@ -527,18 +403,12 @@ Ok(())
                     ("missing@example.com", "dummy login password"),
                     ("alice@example.com", "wrong"),
                 ] {
-                    let result = execute(
-                        &fixture.db,
-                        &fixture.password_service,
-                        &fixture.dummy_hash,
-                        &fixture.jwt,
-                        &fixture.refresh,
-                        Command {
+                    let result = fixture
+                        .login(Command {
                             email: email.into(),
                             password: password.into(),
-                        },
-                    )
-                    .await;
+                        })
+                        .await;
                     // 등록되지 않은 이메일과 잘못된 비밀번호에 같은 인증 오류를
                     // 반환한다.
                     assert!(
@@ -560,19 +430,14 @@ Ok(())
         #[tokio::test]
         async fn malformed_dummy_hash_returns_an_internal_error() -> anyhow::Result<()> {
             crate::test_support::TestContext::run(4, move |context| async move {
-                let fixture = LoginFixture::new(&context).await?;
-                let result = execute(
-                    &fixture.db,
-                    &fixture.password_service,
-                    "invalid hash",
-                    &fixture.jwt,
-                    &fixture.refresh,
-                    Command {
+                let mut fixture = LoginFixture::new(&context).await?;
+                fixture.dummy_hash = "invalid hash".into();
+                let result = fixture
+                    .login(Command {
                         email: "missing@example.com".into(),
                         password: "secret".into(),
-                    },
-                )
-                .await;
+                    })
+                    .await;
                 // 존재하지 않는 계정의 검증에 사용하는 해시가 잘못되면 내부
                 // 오류를 반환한다.
                 assert!(matches!(result, Err(error) if error.code == crate::Code::Internal));

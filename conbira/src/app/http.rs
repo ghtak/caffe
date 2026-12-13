@@ -17,7 +17,7 @@ pub fn router(container: Arc<Container>) -> crate::Result<axum::Router> {
         .nest("/api/samples", super::sample::router())
         .nest("/api/board", super::board::router())
         .nest("/api/rbac", super::rbac::router())
-        .nest("/api/auth", super::auth::router())
+        .nest("/api/auth", super::auth::router(&container.auth))
         .nest("/api", super::file_asset::router());
 
     let router = match &container.config.http.static_files {
@@ -42,7 +42,7 @@ mod tests {
         use axum::http::{Request, StatusCode, header};
         use tower::ServiceExt as _;
 
-        use crate::app::auth::claims::AuthClaims;
+        use crate::app::auth::JwtUser;
 
         async fn auth_router(
             context: &crate::test_support::TestContext,
@@ -56,7 +56,8 @@ mod tests {
             .await?;
             let mut tx = conn.begin().await?;
             let token = container
-                .refresh_token_service
+                .test_jwt()
+                .refresh_tokens
                 .issue(&mut tx.handle(), user_id)
                 .await?
                 .token;
@@ -73,7 +74,7 @@ mod tests {
                     let response = router
                         .clone()
                         .oneshot(
-                            Request::post("/api/auth/logout")
+                            Request::post("/api/auth/jwt/logout")
                                 .header(header::CONTENT_TYPE, "application/json")
                                 .body(Body::from(
                                     serde_json::json!({"refresh_token": token}).to_string(),
@@ -89,7 +90,7 @@ mod tests {
                 }
                 let response = router
                     .oneshot(
-                        Request::post("/api/auth/refresh")
+                        Request::post("/api/auth/jwt/refresh")
                             .header(header::CONTENT_TYPE, "application/json")
                             .body(Body::from(
                                 serde_json::json!({"refresh_token": token}).to_string(),
@@ -112,7 +113,7 @@ mod tests {
                 let refresh = router
                     .clone()
                     .oneshot(
-                        Request::post("/api/auth/web/refresh")
+                        Request::post("/api/auth/jwt/web/refresh")
                             .header("x-conbira-request", "1")
                             .header(header::COOKIE, &cookie)
                             .body(Body::empty())?,
@@ -132,7 +133,7 @@ mod tests {
                 let logout = router
                     .clone()
                     .oneshot(
-                        Request::post("/api/auth/web/logout")
+                        Request::post("/api/auth/jwt/web/logout")
                             .header("x-conbira-request", "1")
                             .header(header::COOKIE, &cookie)
                             .body(Body::empty())?,
@@ -146,7 +147,7 @@ mod tests {
                 );
                 let refresh = router
                     .oneshot(
-                        Request::post("/api/auth/web/refresh")
+                        Request::post("/api/auth/jwt/web/refresh")
                             .header("x-conbira-request", "1")
                             .header(header::COOKIE, cookie)
                             .body(Body::empty())?,
@@ -162,7 +163,7 @@ mod tests {
         async fn web_session_rejects_requests_without_csrf_header() -> anyhow::Result<()> {
             crate::test_support::TestContext::run(1, |context| async move {
                 let router = super::super::router(std::sync::Arc::new(context.container().await?))?;
-                for path in ["/api/auth/web/refresh", "/api/auth/web/logout"] {
+                for path in ["/api/auth/jwt/web/refresh", "/api/auth/jwt/web/logout"] {
                     let response = router
                         .clone()
                         .oneshot(Request::post(path).body(Body::empty())?)
@@ -180,7 +181,7 @@ mod tests {
                 let (router, token) = auth_router(&context).await?;
                 let response = router
                     .oneshot(
-                        Request::post("/api/auth/refresh")
+                        Request::post("/api/auth/jwt/refresh")
                             .header(header::CONTENT_TYPE, "application/json")
                             .body(Body::from(
                                 serde_json::json!({"refresh_token": token}).to_string(),
@@ -202,7 +203,7 @@ mod tests {
         async fn refresh_and_logout_reject_invalid_bodies_without_caching() -> anyhow::Result<()> {
             crate::test_support::TestContext::run(1, |context| async move {
                 let router = super::super::router(std::sync::Arc::new(context.container().await?))?;
-                for path in ["/api/auth/refresh", "/api/auth/logout"] {
+                for path in ["/api/auth/jwt/refresh", "/api/auth/jwt/logout"] {
                     for body in ["{", "{}", r#"{"refresh_token":""}"#] {
                         let response = router
                             .clone()
@@ -232,7 +233,7 @@ mod tests {
                 for path in [
                     "/api/samples",
                     "/api/auth/users/local",
-                    "/api/auth/login/local",
+                    "/api/auth/jwt/login/local",
                 ] {
                     let response = router
                         .clone()
@@ -256,15 +257,16 @@ mod tests {
             crate::test_support::TestContext::run(1, |context| async move {
                 let container = std::sync::Arc::new(context.container().await?);
                 let token = container
-                    .jwt_token_service
+                    .test_jwt()
+                    .access
                     .issue("test-user", Default::default())?
                     .token;
-                async fn required(AuthClaims(claims): AuthClaims) -> String { claims.sub }
+                async fn required(_: JwtUser) {}
                 let router = super::super::router(container.clone())?.route(
                     "/required",
                     axum::routing::get(required).with_state(container),
                 );
-                for path in ["/api/auth/me", "/required"] {
+                for path in ["/api/auth/jwt/me", "/required"] {
                     for authorization in [None, Some("Bearer invalid")] {
                         let mut request = Request::builder().uri(path);
                         if let Some(value) = authorization {
@@ -277,20 +279,21 @@ mod tests {
                         assert_eq!(response.headers()[header::WWW_AUTHENTICATE], "Bearer");
                     }
                 }
-                let response = router
-                    .oneshot(
-                        Request::builder()
-                            .uri("/required")
-                            .header(header::AUTHORIZATION, format!("Bearer {token}"))
-                            .body(Body::empty())?,
-                    )
-                    .await?;
-                // 유효한 토큰은 필수 추출기를 통과하고 클레임을 전달한다.
+                // 서명은 유효하지만 사용자 정보가 없는 토큰은 클레임 조회에만
+                // 사용할 수 있다.
+                let request = |path: &str| {
+                    Request::get(path)
+                        .header(header::AUTHORIZATION, format!("Bearer {token}"))
+                        .body(Body::empty())
+                };
+                let response = router.clone().oneshot(request("/api/auth/jwt/me")?).await?;
                 assert_eq!(response.status(), StatusCode::OK);
-                assert_eq!(
-                    to_bytes(response.into_body(), 4096).await?.as_ref(),
-                    b"test-user"
-                );
+                let body: serde_json::Value =
+                    serde_json::from_slice(&to_bytes(response.into_body(), 4096).await?)?;
+                assert_eq!(body["data"]["sub"], "test-user");
+                let response = router.oneshot(request("/required")?).await?;
+                assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+                assert_eq!(response.headers()[header::WWW_AUTHENTICATE], "Bearer");
                 Ok(())
             })
             .await

@@ -24,7 +24,7 @@ impl UseCase {
 pub mod endpoint {
     use axum::extract::State;
 
-    use crate::app::auth::claims::UserClaims;
+    use crate::app::auth::AuthenticatedUser;
     use crate::app::http::extract::ApiJson;
     use crate::app::http::response::ApiResult;
     #[derive(serde::Deserialize, espr_derive::Validate)]
@@ -35,7 +35,7 @@ pub mod endpoint {
     }
     pub async fn handler(
         State(usecase): State<super::UseCase>,
-        caller: UserClaims,
+        caller: AuthenticatedUser,
         ApiJson(body): ApiJson<RequestBody>,
     ) -> ApiResult<crate::app::file_asset::service::UploadTicket> {
         caller.require_permission("file_asset.manage", crate::here!())?;

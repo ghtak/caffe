@@ -22,7 +22,7 @@ async fn role_detail_lists_permissions_and_paginated_users() -> anyhow::Result<(
     }
     let claims = serde_json::json!({"id": 42, "status": "active", "permissions": ["rbac.read", "auth.user.read"]});
     let token = container
-        .jwt_token_service
+        .test_jwt().access
         .issue("42", claims.as_object().unwrap().clone())?
         .token;
     for (path, expected) in [
@@ -132,7 +132,8 @@ async fn role_user_list_requires_both_read_permissions() -> anyhow::Result<()> {
             let claims =
                 serde_json::json!({"id": 42, "status": "active", "permissions": permissions});
             let token = container
-                .jwt_token_service
+                .test_jwt()
+                .access
                 .issue("42", claims.as_object().unwrap().clone())?
                 .token;
             let response = router
@@ -159,7 +160,8 @@ async fn role_user_search_requires_both_read_permissions() -> anyhow::Result<()>
             let claims =
                 serde_json::json!({"id": 42, "status": "active", "permissions": permissions});
             let token = container
-                .jwt_token_service
+                .test_jwt()
+                .access
                 .issue("42", claims.as_object().unwrap().clone())?
                 .token;
             let response = router

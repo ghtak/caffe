@@ -51,7 +51,7 @@ impl UseCase {
 pub mod endpoint {
     use axum::extract::State;
 
-    use crate::app::auth::claims::UserClaims;
+    use crate::app::auth::AuthenticatedUser;
     use crate::app::auth::entity::UserStatus;
     use crate::app::http::extract::ApiQuery;
     use crate::app::http::response::ApiResult;
@@ -85,10 +85,10 @@ pub mod endpoint {
 
     pub async fn handler(
         State(usecase): State<super::UseCase>,
-        claims: UserClaims,
+        caller: AuthenticatedUser,
         ApiQuery(request): ApiQuery<RequestQuery>,
     ) -> ApiResult<ResponseData> {
-        claims.require_permission("auth.user.read", crate::here!())?;
+        caller.require_permission("auth.user.read", crate::here!())?;
 
         let page = request.page.unwrap_or(1);
         let page_size = request.page_size.unwrap_or(20);
@@ -161,7 +161,7 @@ mod tests {
             ] {
                 let claims = serde_json::json!({"id": 42, "status": "active", "roles": roles, "permissions": permissions});
                 let token = container
-                    .jwt_token_service
+                    .test_jwt().access
                     .issue("42", claims.as_object().unwrap().clone())?
                     .token;
                 let response = router
@@ -192,7 +192,7 @@ mod tests {
 
             let claims = serde_json::json!({"id": 42, "status": "active", "roles": ["admin"], "permissions": ["auth.user.read"]});
             let token = container
-                .jwt_token_service
+                .test_jwt().access
                 .issue("42", claims.as_object().unwrap().clone())?
                 .token;
 

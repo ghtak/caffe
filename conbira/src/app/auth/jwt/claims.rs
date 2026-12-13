@@ -1,70 +1,11 @@
 use serde_json::{Map, Value};
 
-use crate::app::auth::entity::UserStatus;
+use crate::app::auth::AuthenticatedUser;
 
-/// 요청에 포함된 액세스 토큰의 검증된 클레임.
-pub struct AuthClaims(pub espr::jwt::Claims);
-
-#[derive(serde::Serialize, serde::Deserialize, Clone)]
-pub struct UserClaims {
-    pub id: i64,
-    pub status: UserStatus,
-    #[serde(default)]
-    pub permissions: Vec<String>,
-}
-
-impl UserClaims {
-    pub fn new(id: i64, status: UserStatus, permissions: Vec<String>) -> Self {
-        Self {
-            id,
-            status,
-            permissions,
-        }
-    }
-
-    pub fn has_permission(&self, code: &str) -> bool {
-        self.permissions.iter().any(|permission| permission == code)
-    }
-
-    pub fn require_permission(&self, code: &str, at: &'static str) -> crate::Result<()> {
-        if self.has_permission(code) {
-            Ok(())
-        } else {
-            Err(crate::Error::new(crate::Code::Forbidden, "Permission denied").at(at))
-        }
-    }
-
-    pub fn require_permissions(&self, codes: &[&str], at: &'static str) -> crate::Result<()> {
-        if self.has_permissions(codes) {
-            Ok(())
-        } else {
-            Err(crate::Error::new(crate::Code::Forbidden, "Permission denied").at(at))
-        }
-    }
-
-    pub fn require_any_permission(&self, codes: &[&str], at: &'static str) -> crate::Result<()> {
-        if self.has_any_permission(codes) {
-            Ok(())
-        } else {
-            Err(crate::Error::new(crate::Code::Forbidden, "Permission denied").at(at))
-        }
-    }
-
-    /// 빈 목록은 false를 반환한다.
-    pub fn has_any_permission(&self, codes: &[&str]) -> bool {
-        codes.iter().any(|code| self.has_permission(code))
-    }
-
-    /// 빈 목록은 true를 반환한다.
-    pub fn has_permissions(&self, codes: &[&str]) -> bool {
-        codes.iter().all(|code| self.has_permission(code))
-    }
-}
-
-impl TryFrom<AuthClaims> for UserClaims {
+impl TryFrom<espr::jwt::Claims> for AuthenticatedUser {
     type Error = crate::Error;
 
-    fn try_from(AuthClaims(claims): AuthClaims) -> crate::Result<Self> {
+    fn try_from(claims: espr::jwt::Claims) -> crate::Result<Self> {
         let user: Self = serde_json::from_value(Value::Object(claims.user)).map_err(|error| {
             crate::Error::new(crate::Code::Unauthorized, "Invalid user claims")
                 .at(crate::here!())
@@ -80,10 +21,10 @@ impl TryFrom<AuthClaims> for UserClaims {
     }
 }
 
-impl TryFrom<UserClaims> for Map<String, Value> {
+impl TryFrom<AuthenticatedUser> for Map<String, Value> {
     type Error = crate::Error;
 
-    fn try_from(claims: UserClaims) -> crate::Result<Self> {
+    fn try_from(claims: AuthenticatedUser) -> crate::Result<Self> {
         use crate::error::ResultExt as _;
 
         let value = serde_json::to_value(claims)
@@ -100,13 +41,14 @@ impl TryFrom<UserClaims> for Map<String, Value> {
 mod tests {
     mod contract {
         use super::super::*;
+        use crate::app::auth::entity::UserStatus;
 
         #[test]
         fn claims_do_not_include_family_id() -> anyhow::Result<()> {
-            let claims = UserClaims::new(42, UserStatus::Active, vec![]);
+            let claims = AuthenticatedUser::new(42, UserStatus::Active, vec![]);
             let value = serde_json::to_value(claims)?;
             assert!(value.get("family_id").is_none());
-            let decoded: UserClaims = serde_json::from_value(value)?;
+            let decoded: AuthenticatedUser = serde_json::from_value(value)?;
             assert_eq!(decoded.id, 42);
             Ok(())
         }
@@ -114,23 +56,11 @@ mod tests {
         #[test]
         fn accepts_claims_without_family_id() {
             assert!(
-                serde_json::from_value::<UserClaims>(
+                serde_json::from_value::<AuthenticatedUser>(
                     serde_json::json!({ "id": 42, "status": "active" })
                 )
                 .is_ok()
             );
-        }
-
-        #[test]
-        fn require_permission_returns_forbidden_with_caller_location() {
-            let claims = UserClaims::new(42, UserStatus::Active, vec!["rbac.read".into()]);
-            // 보유한 권한은 통과하고, 없는 권한은 호출 위치를 보존해 거부한다.
-            assert!(claims.require_permission("rbac.read", "caller").is_ok());
-            let error = claims
-                .require_permission("rbac.write", "caller")
-                .unwrap_err();
-            assert_eq!(error.code, crate::Code::Forbidden);
-            assert_eq!(error.at, Some("caller"));
         }
 
         #[test]
@@ -142,13 +72,13 @@ mod tests {
                 (UserStatus::Withdrawn, "withdrawn"),
             ] {
                 let map: Map<String, Value> =
-                    UserClaims::new(42, status, vec!["rbac.read".into()]).try_into()?;
+                    AuthenticatedUser::new(42, status, vec!["rbac.read".into()]).try_into()?;
                 // 토큰에 사용자 ID, 상태와 권한 코드가 포함된다.
                 assert_eq!(
                     Value::Object(map.clone()),
                     serde_json::json!({"id": 42, "status": name, "permissions": ["rbac.read"]})
                 );
-                let decoded: UserClaims = serde_json::from_value(Value::Object(map))?;
+                let decoded: AuthenticatedUser = serde_json::from_value(Value::Object(map))?;
                 // 저장된 claim을 동일한 사용자 정보와 권한으로 읽는다.
                 assert_eq!(decoded.id, 42);
                 assert_eq!(decoded.status, status);
@@ -159,11 +89,11 @@ mod tests {
 
         #[test]
         fn older_claims_without_permissions_have_no_permissions() -> anyhow::Result<()> {
-            let claims: UserClaims = serde_json::from_value(
+            let claims: AuthenticatedUser = serde_json::from_value(
                 serde_json::json!({"id": 42, "family_id": "00000000-0000-0000-0000-000000000000", "status": "active"}),
             )?;
             assert!(claims.permissions.is_empty());
-            let claims: UserClaims = serde_json::from_value(
+            let claims: AuthenticatedUser = serde_json::from_value(
                 serde_json::json!({"id": 42, "family_id": "00000000-0000-0000-0000-000000000000", "status": "active", "permissions": ["rbac.read"]}),
             )?;
             assert!(claims.has_permission("rbac.read"));
@@ -174,7 +104,7 @@ mod tests {
         fn rejects_unknown_user_status_when_deserializing_claims() {
             // 정의되지 않은 상태는 유효한 사용자 claim으로 읽지 않는다.
             assert!(
-                serde_json::from_value::<UserClaims>(
+                serde_json::from_value::<AuthenticatedUser>(
                     serde_json::json!({"id": 42, "family_id": "00000000-0000-0000-0000-000000000000", "status": "unknown"})
                 )
                 .is_err()

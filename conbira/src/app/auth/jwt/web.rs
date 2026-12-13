@@ -5,16 +5,11 @@ use tower_cookies::cookie::SameSite;
 use tower_cookies::cookie::time::Duration;
 use tower_cookies::{Cookie, Cookies};
 
-use super::{user_login_google_complete, user_login_local};
-use crate::app::auth::service::login_tokens::LoginTokens;
+use super::{JwtService, LoginTokens};
+use crate::app::auth::feature::{user_login_google_complete, user_login_local};
 use crate::app::http::extract::ApiJson;
 use crate::app::http::response::ApiResponse;
 use crate::{Code, Error};
-
-#[derive(Clone)]
-pub(crate) struct SessionConfig {
-    pub ttl_seconds: u64,
-}
 
 const COOKIE: &str = "__Host-conbira-refresh";
 
@@ -24,7 +19,7 @@ type WebResult = Result<Response, ApiResponse<()>>;
 struct WebTokens {
     access_token: String,
     expires_at: i64,
-    claims: crate::app::auth::claims::UserClaims,
+    claims: crate::app::auth::AuthenticatedUser,
 }
 
 fn check_request(headers: &HeaderMap) -> crate::Result<()> {
@@ -66,60 +61,48 @@ fn token_response(cookies: &Cookies, tokens: LoginTokens, ttl: u64) -> WebResult
     .into_response())
 }
 
-pub async fn login_local(
-    State(usecase): State<super::user_login_local::UseCase>,
-    State(config): State<SessionConfig>,
+pub(super) async fn login_local(
+    State(usecase): State<user_login_local::UseCase>,
+    State(jwt): State<JwtService>,
     headers: HeaderMap,
     cookies: Cookies,
-    ApiJson(request): ApiJson<user_login_local::endpoint::RequestBody>,
+    ApiJson(request): ApiJson<user_login_local::Command>,
 ) -> WebResult {
     check_request(&headers)?;
-    let tokens = usecase
-        .execute(user_login_local::Command {
-            email: request.email,
-            password: request.password,
-        })
-        .await?;
-    token_response(&cookies, tokens, config.ttl_seconds)
+    let tokens = jwt.issue(usecase.execute(request).await?).await?;
+    token_response(&cookies, tokens, jwt.refresh_tokens.ttl_seconds())
 }
 
-pub async fn login_google(
-    State(usecase): State<super::user_login_google_complete::UseCase>,
-    State(config): State<SessionConfig>,
+pub(super) async fn login_google(
+    State(usecase): State<user_login_google_complete::UseCase>,
+    State(jwt): State<JwtService>,
     headers: HeaderMap,
     cookies: Cookies,
-    ApiJson(request): ApiJson<user_login_google_complete::endpoint::RequestBody>,
+    ApiJson(request): ApiJson<user_login_google_complete::Command>,
 ) -> WebResult {
     check_request(&headers)?;
-    let tokens = usecase
-        .execute(user_login_google_complete::Command {
-            code: request.code,
-            state: request.state,
-            browser_proof: request.browser_proof,
-        })
-        .await?;
-    token_response(&cookies, tokens, config.ttl_seconds)
+    let tokens = jwt.issue(usecase.execute(request).await?).await?;
+    token_response(&cookies, tokens, jwt.refresh_tokens.ttl_seconds())
 }
 
-pub async fn refresh(
-    State(usecase): State<super::user_token_refresh::UseCase>,
-    State(config): State<SessionConfig>,
+pub(super) async fn refresh(
+    State(jwt): State<JwtService>,
     headers: HeaderMap,
     cookies: Cookies,
 ) -> WebResult {
     check_request(&headers)?;
-    let tokens = usecase.execute(&token(&cookies)?).await?;
-    token_response(&cookies, tokens, config.ttl_seconds)
+    let tokens = jwt.refresh(&token(&cookies)?).await?;
+    token_response(&cookies, tokens, jwt.refresh_tokens.ttl_seconds())
 }
 
-pub async fn logout(
-    State(usecase): State<super::user_logout::UseCase>,
+pub(super) async fn logout(
+    State(jwt): State<JwtService>,
     headers: HeaderMap,
     cookies: Cookies,
 ) -> WebResult {
     check_request(&headers)?;
     if let Ok(token) = token(&cookies) {
-        usecase.execute(&token).await?;
+        jwt.logout(&token).await?;
     }
     cookies.remove(session_cookie(String::new(), 0));
     Ok(ApiResponse::empty().into_response())

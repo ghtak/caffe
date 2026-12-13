@@ -1,8 +1,8 @@
 use std::sync::Arc;
 
 use crate::app::auth::entity::{Provider, UserInfo};
+use crate::app::auth::password_hash::PasswordHashService;
 use crate::app::auth::repository::{identity, user};
-use crate::app::auth::service::password_hash::PasswordHashService;
 use crate::app::db::{Database, DatabaseExt as _, Handle};
 use crate::app::rbac::repository::{role, user_role};
 
@@ -202,18 +202,17 @@ mod tests {
         ) -> anyhow::Result<(
             Arc<Database>,
             Arc<espr::hash::argon2::Hasher>,
-            Arc<crate::app::auth::service::password_hash::PasswordHashService>,
+            Arc<crate::app::auth::password_hash::PasswordHashService>,
         )> {
             let db = Arc::clone(&context.db);
             let hasher = Arc::new(espr::hash::argon2::Hasher::new(&Default::default())?);
-            let password_service =
-                crate::app::auth::service::password_hash::PasswordHashService::new(
-                    Arc::clone(&hasher),
-                    &crate::app::auth::service::password_hash::Config {
-                        max_concurrency: 4,
-                        wait_timeout_seconds: 5,
-                    },
-                )?;
+            let password_service = crate::app::auth::password_hash::PasswordHashService::new(
+                &crate::app::auth::password_hash::Config {
+                    argon2: Default::default(),
+                    max_concurrency: 4,
+                    wait_timeout_seconds: 5,
+                },
+            )?;
             Ok((db, hasher, Arc::new(password_service)))
         }
 

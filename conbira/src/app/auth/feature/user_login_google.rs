@@ -5,7 +5,7 @@ use espr::cache::Cache;
 use openidconnect::CsrfToken;
 use openidconnect::url::Url;
 
-use crate::app::auth::service::google_oidc::GoogleOidcService;
+use crate::app::auth::google_oidc::GoogleOidcService;
 use crate::{Code, Error, Result};
 
 pub(in crate::app::auth::feature) fn state_key(state: &str, browser_proof: &str) -> String {

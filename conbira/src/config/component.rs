@@ -10,20 +10,14 @@ pub enum Component {
     Cache,
     Http,
     Tls,
-    Jwt,
-    Ed25519,
-    Argon2,
     Auth,
     FileAsset,
 }
 
 impl Component {
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 5] = [
         Self::Cache,
         Self::Http,
-        Self::Jwt,
-        Self::Ed25519,
-        Self::Argon2,
         Self::Auth,
         Self::FileAsset,
         Self::Tls,
@@ -33,10 +27,7 @@ impl Component {
         match self {
             Self::Http => "http",
             Self::Tls => "tls",
-            Self::Jwt => "jwt",
-            Self::Ed25519 => "ed25519",
             Self::Cache => "cache",
-            Self::Argon2 => "argon2",
             Self::Auth => "auth",
             Self::FileAsset => "file_asset",
         }
@@ -45,10 +36,7 @@ impl Component {
     pub fn is_required(self) -> bool { !matches!(self, Self::Tls) }
 
     pub fn requires_encryption(self) -> bool {
-        matches!(
-            self,
-            Self::Cache | Self::Tls | Self::Ed25519 | Self::Auth | Self::FileAsset
-        )
+        matches!(self, Self::Cache | Self::Tls | Self::Auth | Self::FileAsset)
     }
 
     pub fn validate(self, value: &str) -> Result<()> {
@@ -66,20 +54,12 @@ impl Component {
             Self::Tls => {
                 parse::<espr::tls::Base64Config>(value)?;
             }
-            Self::Jwt => {
-                parse::<espr::jwt::Config>(value)?;
-            }
-            Self::Ed25519 => {
-                parse::<espr::jwt::ed25519::Base64Config>(value)?;
-            }
             Self::Cache => {
                 parse::<espr::cache::Config>(value)?;
             }
-            Self::Argon2 => {
-                parse::<espr::hash::argon2::Config>(value)?;
-            }
             Self::Auth => {
                 let config: crate::app::auth::Config = parse(value)?;
+                config.validate()?;
                 if let Some(oidc) = config.google_oidc {
                     oidc.validate()?;
                 }

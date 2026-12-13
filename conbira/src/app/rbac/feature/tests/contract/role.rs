@@ -12,7 +12,8 @@ async fn role_writes_require_manage_permission() -> anyhow::Result<()> {
         let claims =
             serde_json::json!({"id": 42, "status": "active", "permissions": ["rbac.read"]});
         let token = container
-            .jwt_token_service
+            .test_jwt()
+            .access
             .issue("42", claims.as_object().unwrap().clone())?
             .token;
         for (method, path, body) in [
@@ -72,7 +73,7 @@ let router = crate::app::http::router(Arc::clone(&container))?;
     let claims =
         serde_json::json!({"id": 42, "status": "active", "permissions": ["rbac.role.manage"]});
     let token = container
-        .jwt_token_service
+        .test_jwt().access
         .issue("42", claims.as_object().unwrap().clone())?
         .token;
     for (method, path, expected, message) in [
@@ -167,7 +168,7 @@ let router = crate::app::http::router(Arc::clone(&container))?;
     let claims =
         serde_json::json!({"id": 42, "status": "active", "permissions": ["rbac.role.manage"]});
     let token = container
-        .jwt_token_service
+        .test_jwt().access
         .issue("42", claims.as_object().unwrap().clone())?
         .token;
     let create = Request::builder()
@@ -288,7 +289,8 @@ mod list {
             let router = crate::app::http::router(Arc::clone(&container))?;
             let issue = |subject: &str, user: serde_json::Value| -> anyhow::Result<String> {
                 Ok(container
-                    .jwt_token_service
+                    .test_jwt()
+                    .access
                     .issue(subject, user.as_object().unwrap().clone())?
                     .token)
             };
@@ -336,7 +338,8 @@ mod list {
             let claims =
                 serde_json::json!({"id": 42, "status": "active", "permissions": ["rbac.read"]});
             let allowed = container
-                .jwt_token_service
+                .test_jwt()
+                .access
                 .issue("42", claims.as_object().unwrap().clone())?
                 .token;
             let request = || {

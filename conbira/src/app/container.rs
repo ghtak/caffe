@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use espr::cache;
 
-use crate::app::auth::service::google_oidc::GoogleOidcService;
+use crate::app::auth::google_oidc::GoogleOidcService;
 use crate::app::db;
 use crate::config::Config;
 use crate::error::ResultExt;
@@ -18,15 +18,14 @@ pub struct Container {
     pub db: Arc<db::Database>,
     pub cache: espr::cache::Cache,
     pub http_server: espr::http::Server,
-    pub password_hash_service: Arc<crate::app::auth::service::password_hash::PasswordHashService>,
+    pub password_hash_service: Arc<crate::app::auth::password_hash::PasswordHashService>,
     pub dummy_password_hash: String,
-    pub jwt_token_service: Arc<espr::jwt::TokenService>,
-    pub refresh_token_service: Arc<crate::app::auth::service::refresh_token::RefreshTokenService>,
     pub google_oidc_service: Option<Arc<GoogleOidcService>>,
 }
 
 impl Container {
     pub async fn new(config: &Config) -> crate::Result<Self> {
+        config.auth.validate()?;
         let db = Arc::new(
             db::Database::new(&config.database)
                 .await
@@ -48,33 +47,24 @@ impl Container {
             .await
             .map_err_internal("Failed to initialize http", crate::here!())?;
 
-        let password_hasher = Arc::new(
-            espr::hash::argon2::Hasher::new(&config.argon2)
-                .map_err_internal("Failed to initialize password hasher", crate::here!())?,
-        );
         let password_hash_service =
-            crate::app::auth::service::password_hash::PasswordHashService::new(
-                password_hasher,
-                &config.auth.password_hash,
-            )?;
+            crate::app::auth::password_hash::PasswordHashService::new(&config.auth.password_hash)?;
         let password_hash_service = Arc::new(password_hash_service);
         let dummy_password_hash = password_hash_service
             .hash("dummy login password".into())
             .await?;
 
-        let jwt_keys = config
-            .ed25519
-            .load()
-            .map_err_internal("Failed to load Ed25519 keys", crate::here!())?;
-        let jwt_token_service = espr::jwt::TokenService::new(&config.jwt, &jwt_keys)
-            .map_err_internal("Failed to initialize jwt", crate::here!())?;
-
-        let jwt_token_service = Arc::new(jwt_token_service);
-        let refresh_token_service =
-            crate::app::auth::service::refresh_token::RefreshTokenService::new(
-                config.auth.refresh_token.clone(),
-            );
-        let refresh_token_service = Arc::new(refresh_token_service);
+        let jwt = config
+            .auth
+            .jwt
+            .as_ref()
+            .map(|settings| {
+                crate::app::auth::jwt::JwtService::from_config(Arc::clone(&db), settings)
+            })
+            .transpose()?;
+        let session = config.auth.session.as_ref().map(|settings| {
+            crate::app::auth::session::SessionService::new(cache.clone(), settings)
+        });
         let google_oidc_service = match &config.auth.google_oidc {
             Some(config) => Some(Arc::new(GoogleOidcService::new(config).await?)),
             None => None,
@@ -85,8 +75,8 @@ impl Container {
             &cache,
             &password_hash_service,
             &dummy_password_hash,
-            &jwt_token_service,
-            &refresh_token_service,
+            jwt,
+            session,
             &google_oidc_service,
         );
         let sample = crate::app::sample::usecase::SampleUseCases::new(&db);
@@ -110,8 +100,6 @@ impl Container {
             http_server,
             password_hash_service,
             dummy_password_hash,
-            jwt_token_service,
-            refresh_token_service,
             google_oidc_service,
         })
     }

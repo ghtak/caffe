@@ -30,7 +30,7 @@ impl UseCase {
 pub mod endpoint {
     use axum::extract::State;
 
-    use crate::app::auth::claims::UserClaims;
+    use crate::app::auth::AuthenticatedUser;
     use crate::app::board::entity::Comment;
     use crate::app::http::extract::{ApiJson, ApiPath};
     use crate::app::http::response::ApiResult;
@@ -57,7 +57,7 @@ pub mod endpoint {
 
     pub async fn handler(
         State(usecase): State<super::UseCase>,
-        caller: UserClaims,
+        caller: AuthenticatedUser,
         ApiPath(id): ApiPath<i64>,
         ApiJson(request): ApiJson<RequestBody>,
     ) -> ApiResult<Comment> {
@@ -75,7 +75,7 @@ mod tests {
         use axum::http::{Request, StatusCode};
         use tower::ServiceExt as _;
 
-        use crate::app::auth::claims::UserClaims;
+        use crate::app::auth::AuthenticatedUser;
         use crate::app::auth::entity::UserStatus;
 
         #[tokio::test]
@@ -88,7 +88,7 @@ mod tests {
                 let container = std::sync::Arc::new(context.container().await?);
                 let router = crate::app::http::router(container.clone())?;
                 for (user, status, content) in [(2, StatusCode::NOT_FOUND, "old"), (1, StatusCode::OK, "new")] {
-                    let token = container.jwt_token_service.issue(&user.to_string(), UserClaims::new(user, UserStatus::Active, vec![]).try_into()?)?.token;
+                    let token = container.test_jwt().access.issue(&user.to_string(), AuthenticatedUser::new(user, UserStatus::Active, vec![]).try_into()?)?.token;
                     let response = router.clone().oneshot(Request::put("/api/board/comments/1").header("Authorization", format!("Bearer {token}")).header("Content-Type", "application/json").body(Body::from(r#"{"content":"new"}"#))?).await?;
                     assert_eq!(response.status(), status);
                     if status == StatusCode::OK {
@@ -111,7 +111,7 @@ mod tests {
                 sqlx::raw_sql("INSERT INTO conbira_auth_users (nickname, status) VALUES ('author', 'active'); INSERT INTO conbira_posts (board_slug, author_id, title) VALUES ('free', 1, 'post'), ('free', 1, 'deleted'); UPDATE conbira_posts SET deleted_at = CURRENT_TIMESTAMP WHERE id = 2; INSERT INTO conbira_post_comments (post_id, author_id, content, deleted_at) VALUES (1, 1, 'active', NULL), (1, 1, 'deleted', CURRENT_TIMESTAMP), (2, 1, 'hidden', NULL);").execute(conn.handle().conn()).await?;
                 drop(conn);
                 let container = std::sync::Arc::new(context.container().await?);
-                let token = container.jwt_token_service.issue("1", UserClaims::new(1, UserStatus::Active, vec![]).try_into()?)?.token;
+                let token = container.test_jwt().access.issue("1", AuthenticatedUser::new(1, UserStatus::Active, vec![]).try_into()?)?.token;
                 let router = crate::app::http::router(container)?;
                 for (id, body, authenticated, expected) in [(1, r#"{"content":"x"}"#, false, StatusCode::UNAUTHORIZED), (1, r#"{"content":" "}"#, true, StatusCode::BAD_REQUEST), (2, r#"{"content":"x"}"#, true, StatusCode::NOT_FOUND), (3, r#"{"content":"x"}"#, true, StatusCode::NOT_FOUND), (999, r#"{"content":"x"}"#, true, StatusCode::NOT_FOUND)] {
                     let mut request = Request::put(format!("/api/board/comments/{id}")).header("Content-Type", "application/json");

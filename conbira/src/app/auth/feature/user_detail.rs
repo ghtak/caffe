@@ -26,17 +26,17 @@ impl UseCase {
 pub mod endpoint {
     use axum::extract::State;
 
-    use crate::app::auth::claims::UserClaims;
+    use crate::app::auth::AuthenticatedUser;
     use crate::app::auth::repository::user::DetailUser;
     use crate::app::http::extract::ApiPath;
     use crate::app::http::response::ApiResult;
 
     pub async fn handler(
         State(usecase): State<super::UseCase>,
-        claims: UserClaims,
+        caller: AuthenticatedUser,
         ApiPath(id): ApiPath<i64>,
     ) -> ApiResult<DetailUser> {
-        claims.require_permission("auth.user.read", crate::here!())?;
+        caller.require_permission("auth.user.read", crate::here!())?;
         Ok(usecase.execute(id).await?.into())
     }
 }
@@ -76,7 +76,8 @@ mod tests {
             let claims =
                 serde_json::json!({"id": 42, "status": "active", "permissions": permissions});
             let token = container
-                .jwt_token_service
+                .test_jwt()
+                .access
                 .issue("42", claims.as_object().unwrap().clone())?
                 .token;
             request = request.header(header::AUTHORIZATION, format!("Bearer {token}"));

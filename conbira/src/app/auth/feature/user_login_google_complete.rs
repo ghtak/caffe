@@ -2,13 +2,13 @@ use std::sync::Arc;
 
 use super::user_login_google::state_key;
 use crate::app::auth::entity::{Provider, UserStatus};
+use crate::app::auth::google_oidc::GoogleOidcService;
 use crate::app::auth::repository::{identity, user};
-use crate::app::auth::service::google_oidc::GoogleOidcService;
-use crate::app::auth::service::login_tokens::{self, LoginTokens};
 use crate::app::db::DatabaseExt as _;
 use crate::app::rbac::repository::{role, user_role};
 use crate::{Code, Error};
 
+#[derive(serde::Deserialize)]
 pub struct Command {
     pub code: String,
     pub state: String,
@@ -19,26 +19,16 @@ pub struct UseCase {
     db: Arc<crate::app::db::Database>,
     cache: espr::cache::Cache,
     oidc: Option<Arc<GoogleOidcService>>,
-    jwt: Arc<espr::jwt::TokenService>,
-    refresh: Arc<crate::app::auth::service::refresh_token::RefreshTokenService>,
 }
 impl UseCase {
     pub fn new(
         db: Arc<crate::app::db::Database>,
         cache: espr::cache::Cache,
         oidc: Option<Arc<GoogleOidcService>>,
-        jwt: Arc<espr::jwt::TokenService>,
-        refresh: Arc<crate::app::auth::service::refresh_token::RefreshTokenService>,
     ) -> Self {
-        Self {
-            db,
-            cache,
-            oidc,
-            jwt,
-            refresh,
-        }
+        Self { db, cache, oidc }
     }
-    pub async fn execute(&self, command: Command) -> crate::Result<LoginTokens> {
+    pub async fn execute(&self, command: Command) -> crate::Result<i64> {
         let oidc = self.oidc.as_ref().ok_or_else(|| {
             Error::new(Code::NotFound, "Google login is disabled").at(crate::here!())
         })?;
@@ -109,54 +99,24 @@ impl UseCase {
                 Ok(identity)
             })
             .await?;
-        login_tokens::issue(&self.db, &self.jwt, &self.refresh, identity.user_id).await
+        Ok(identity.user_id)
     }
 }
 
-pub mod endpoint {
-    use axum::extract::State;
-
-    use crate::app::auth::service::login_tokens::LoginTokens;
-    use crate::app::http::extract::ApiJson;
-    use crate::app::http::response::ApiResult;
-    use crate::{Code, Error};
-
-    #[derive(serde::Deserialize)]
-    pub struct RequestBody {
-        pub code: String,
-        pub state: String,
-        pub browser_proof: String,
-    }
-
-    impl espr::validate::Validate for RequestBody {
-        type Error = Error;
-        fn validate(&self) -> crate::Result<()> {
-            if self.code.trim().is_empty()
-                || self.state.trim().is_empty()
-                || self.browser_proof.trim().is_empty()
-            {
-                return Err(Error::new(
-                    Code::InvalidRequest,
-                    "Code, state and browser proof are required",
-                )
-                .at(crate::here!()));
-            }
-            Ok(())
+impl espr::validate::Validate for Command {
+    type Error = Error;
+    fn validate(&self) -> crate::Result<()> {
+        if self.code.trim().is_empty()
+            || self.state.trim().is_empty()
+            || self.browser_proof.trim().is_empty()
+        {
+            return Err(Error::new(
+                Code::InvalidRequest,
+                "Code, state and browser proof are required",
+            )
+            .at(crate::here!()));
         }
-    }
-
-    pub async fn handler(
-        State(usecase): State<super::UseCase>,
-        ApiJson(request): ApiJson<RequestBody>,
-    ) -> ApiResult<LoginTokens> {
-        let output = usecase
-            .execute(super::Command {
-                code: request.code,
-                state: request.state,
-                browser_proof: request.browser_proof,
-            })
-            .await?;
-        Ok(output.into())
+        Ok(())
     }
 }
 
@@ -178,7 +138,7 @@ mod tests {
         use tower::ServiceExt as _;
 
         use crate::app::auth::feature::user_login_google::state_key;
-        use crate::app::auth::service::google_oidc::test_service_with_key;
+        use crate::app::auth::google_oidc::test_service_with_key;
 
         #[tokio::test]
         async fn disabled_google_login_returns_not_found() -> anyhow::Result<()> {
@@ -188,11 +148,11 @@ mod tests {
                 for (path, body) in [
                     ("/api/auth/login/google", "{}"),
                     (
-                        "/api/auth/login/google/complete",
+                        "/api/auth/jwt/login/google/complete",
                         r#"{"code":"code","state":"state","browser_proof":"proof"}"#,
                     ),
                     (
-                        "/api/auth/web/login/google/complete",
+                        "/api/auth/jwt/web/login/google/complete",
                         r#"{"code":"code","state":"state","browser_proof":"proof"}"#,
                     ),
                 ] {
@@ -224,6 +184,10 @@ mod tests {
 
         impl Fixture {
             async fn new(context: &crate::test_support::TestContext) -> anyhow::Result<Self> {
+                Self::with_config(&context.config).await
+            }
+
+            async fn with_config(config: &crate::config::Config) -> anyhow::Result<Self> {
                 let pem = concat!(
                     "-----BEGIN PRIVATE KEY-----\n",
                     "MC4CAQAwBQYDK2VwBCIEID9fvP22Y4BWeCEB8aYApFGjC0filpMDrYsHXz70LRJG\n",
@@ -238,7 +202,7 @@ mod tests {
                 let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
                 let token_url = format!("http://{}/token", listener.local_addr()?);
                 let mock = Router::new().route("/token", axum::routing::post(exchange_token));
-                let mut container = context.container().await?;
+                let mut container = crate::app::Container::new(config).await?;
                 container.google_oidc_service =
                     Some(Arc::new(test_service_with_key(&token_url, keys)));
                 container.auth.user_login_google =
@@ -251,8 +215,6 @@ mod tests {
                         Arc::clone(&container.db),
                         container.cache.clone(),
                         container.google_oidc_service.clone(),
-                        Arc::clone(&container.jwt_token_service),
-                        Arc::clone(&container.refresh_token_service),
                     );
                 let container = Arc::new(container);
                 let router = crate::app::http::router(container.clone())?;
@@ -286,7 +248,17 @@ mod tests {
                 data: &Value,
                 code: &str,
             ) -> anyhow::Result<axum::response::Response> {
-                let request = Request::post("/api/auth/login/google/complete")
+                self.complete_at("/api/auth/jwt/login/google/complete", data, code)
+                    .await
+            }
+
+            async fn complete_at(
+                &self,
+                path: &str,
+                data: &Value,
+                code: &str,
+            ) -> anyhow::Result<axum::response::Response> {
+                let request = Request::post(path)
                     .header(header::CONTENT_TYPE, "application/json")
                     .body(Body::from(
                         json!({
@@ -344,6 +316,53 @@ mod tests {
 
         impl Drop for Fixture {
             fn drop(&mut self) { self.server.abort(); }
+        }
+
+        #[tokio::test]
+        async fn google_session_login_consumes_shared_proof_without_issuing_tokens()
+        -> anyhow::Result<()> {
+            crate::test_support::TestContext::run(1, |context| async move {
+                let mut config = context.config.clone();
+                config.auth.session = Some(crate::app::auth::session::Config { ttl_seconds: 60 });
+                let fixture = Fixture::with_config(&config).await?;
+                let data = fixture.start().await?;
+                let code = fixture.signed_code(&data, "subject", true)?;
+                let response = fixture
+                    .complete_at("/api/auth/session/login/google/complete", &data, &code)
+                    .await?;
+                // 세션 발급 후 동일 증명으로 JWT를 발급할 수 없다.
+                assert_eq!(response.status(), StatusCode::OK);
+                let body: Value =
+                    serde_json::from_slice(&to_bytes(response.into_body(), 4096).await?)?;
+                let id = body["data"]["session_id"].as_str().unwrap();
+                assert_eq!(body["data"].as_object().unwrap().len(), 1);
+                assert_eq!(
+                    fixture.complete(&data, &code).await?.status(),
+                    StatusCode::UNAUTHORIZED
+                );
+                let response = fixture
+                    .router
+                    .clone()
+                    .oneshot(
+                        Request::get("/api/auth/session/me")
+                            .header("Session-Id", id)
+                            .body(Body::empty())?,
+                    )
+                    .await?;
+                let body: Value =
+                    serde_json::from_slice(&to_bytes(response.into_body(), 4096).await?)?;
+                let mut conn = context.db.conn().await?;
+                let count: i64 =
+                    sqlx::query_scalar("SELECT count(*) FROM conbira_auth_refresh_tokens")
+                        .fetch_one(conn.handle().conn())
+                        .await?;
+                // 신규 Google 사용자의 상태를 세션에서 확인하고 갱신 토큰이
+                // 없음을 확인한다.
+                assert_eq!(body["data"]["status"], "registered");
+                assert_eq!(count, 0);
+                Ok(())
+            })
+            .await
         }
 
         #[tokio::test]
@@ -453,7 +472,7 @@ mod tests {
                     .router
                     .clone()
                     .oneshot(
-                        Request::get("/api/auth/me")
+                        Request::get("/api/auth/jwt/me")
                             .header(header::AUTHORIZATION, format!("Bearer {token}"))
                             .body(Body::empty())?,
                     )
@@ -597,7 +616,7 @@ mod tests {
                 let fixture = Fixture::new(&context).await?;
                 // 기대 결과: 필수 입력이 없거나 비어 있으면 요청을 거절한다
                 for body in ["{}", r#"{"code":"","state":"s","browser_proof":"p"}"#] {
-                    let request = Request::post("/api/auth/login/google/complete")
+                    let request = Request::post("/api/auth/jwt/login/google/complete")
                         .header(header::CONTENT_TYPE, "application/json")
                         .body(Body::from(body))?;
                     assert_eq!(

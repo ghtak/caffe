@@ -26,11 +26,11 @@ pub mod endpoint {
     use axum::extract::State;
     use axum::http::StatusCode;
 
-    use crate::app::auth::claims::UserClaims;
+    use crate::app::auth::AuthenticatedUser;
     use crate::app::http::response::{ApiResponse, ApiResult};
     pub async fn handler(
         State(usecase): State<super::UseCase>,
-        caller: UserClaims,
+        caller: AuthenticatedUser,
     ) -> ApiResult<()> {
         caller.require_permission("file_asset.manage", crate::here!())?;
         usecase.execute();

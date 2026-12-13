@@ -22,7 +22,7 @@
 - **앱과 관리 도구** — 서버와 관리 CLI를 함께 구성한 Conbira
 - **사용자 관리** — 로컬 사용자 생성, 목록·상세 조회, 계정 상태 변경
 - **역할 기반 접근 제어(RBAC)** — 역할·권한 관리와 사용자별 역할 할당
-- **인증 연계** — 로컬·Google OIDC 로그인, JWT 기반 인증과 토큰 갱신·로그아웃
+- **인증 연계** — 로컬·Google OIDC 로그인, JWT와 캐시 기반 세션 인증
 - **기본 게시판** — 게시글 작성·조회·수정·검색, 댓글 관리와 첨부파일
 - **파일 관리** — S3 호환 스토리지 기반 업로드·다운로드, 파일 목록 조회·삭제
 - **DB 기반 설정** — CLI로 설정을 적용하고, 민감한 구성 요소는 DEK로 암호화
@@ -65,8 +65,8 @@ CONBIRA_DATABASE__URL=postgres://postgres:postgres@localhost:5432/conbira
 CONBIRA_CACHE__URL=redis://localhost:6379
 CONBIRA_KMS__KEYS=<KEK 생성 명령의 출력값>
 CONBIRA_KMS__PRIMARY_KEK_ID=kek-2026-11
-CONBIRA_ED25519__PRIVATE_KEY=<Base64 PEM>
-CONBIRA_ED25519__PUBLIC_KEY=<Base64 PEM>
+CONBIRA_AUTH__JWT__ED25519__PRIVATE_KEY=<Base64 PEM>
+CONBIRA_AUTH__JWT__ED25519__PUBLIC_KEY=<Base64 PEM>
 CONBIRA_FILE_ASSET__S3__ACCESS_KEY_ID=rustfsadmin
 CONBIRA_FILE_ASSET__S3__SECRET_ACCESS_KEY=rustfspasswd
 CONBIRA_FILE_ASSET__S3__ENDPOINT=http://localhost:19000
@@ -111,7 +111,7 @@ just conbira-cli-config-apply-all config-2026-11
 
 # 선택한 구성 요소만 갱신
 just conbira-cli-config-apply --key http
-just conbira-cli-config-apply --key auth,ed25519 --dek-id config-2026-11
+just conbira-cli-config-apply --key auth --dek-id config-2026-11
 
 # 저장된 설정 조회
 just conbira-cli-config-show http
@@ -120,14 +120,27 @@ just conbira-cli-config-show auth --show-secret
 
 | 구성 요소 | 전체 적용 | 저장 방식 |
 | --- | --- | --- |
-| `http`, `jwt`, `argon2` | 필수 | 평문 |
-| `cache`, `ed25519`, `auth`, `file_asset` | 필수 | DEK 암호화 |
+| `http` | 필수 | 평문 |
+| `cache`, `auth`, `file_asset` | 필수 | DEK 암호화 |
 | `tls` | 설정된 경우 포함 | DEK 암호화 |
 | `trace`, `database`, `kms` | 대상 제외 | 외부 설정 사용 |
 
 `apply`는 TOML과 환경변수를 합친 현재 값을 DB에 갱신합니다. 민감한 구성 요소는 전체 내용을 암호화합니다. 실행 중인 서버에 반영하려면 서버를 재시작합니다. 전체 적용에서 TLS를 생략해도 기존 DB의 TLS 설정은 삭제하지 않습니다.
 
 구성 요소 정책은 [component.rs](conbira/src/config/component.rs)에서 관리합니다. 새 구성 요소를 추가하거나 필수·선택 타입을 변경할 때는 [Config와 DB 로딩 코드](conbira/src/config.rs)도 수정합니다.
+
+### 인증 설정과 모듈
+
+인증 설정은 `auth` 한 건으로 암호화해 저장합니다. [인증 모듈](conbira/src/app/auth/mod.rs)에서 각 설정과 같은 이름의 하위 모듈을 연결합니다.
+
+| 설정 | 구현 위치 | 용도 |
+| --- | --- | --- |
+| `auth.password_hash` | [password_hash.rs](conbira/src/app/auth/password_hash.rs) | 로컬 계정의 비밀번호 해싱과 검증. Argon2 설정은 `auth.password_hash.argon2`에 둡니다. |
+| `auth.google_oidc` | [google_oidc.rs](conbira/src/app/auth/google_oidc.rs) | Google 로그인 연동 |
+| `auth.jwt` | [jwt/](conbira/src/app/auth/jwt/) | JWT 발급과 갱신. `auth.jwt.ed25519`와 `auth.jwt.refresh_token`이 필요합니다. |
+| `auth.session` | [session/](conbira/src/app/auth/session/) | 캐시 기반 세션 발급과 `Session-Id` 헤더 인증 |
+
+`auth.jwt`와 `auth.session` 중 하나 이상을 설정합니다. JWT 전용이면 `auth.session`을 생략합니다. 세션 전용이면 `auth.jwt` 하위 섹션과 `CONBIRA_AUTH__JWT__`로 시작하는 환경변수를 모두 생략합니다.
 
 ## 개발
 

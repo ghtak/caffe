@@ -70,7 +70,7 @@ impl Fixture {
         let env = dir.path().join("settings.env");
         std::fs::write(
             &env,
-            "CONBIRA_HTTP__BIND_ADDR=127.0.0.1:19090\nCONBIRA_ED25519__PRIVATE_KEY=cHJpdmF0ZQ==\nCONBIRA_ED25519__PUBLIC_KEY=cHVibGlj\n",
+            "CONBIRA_HTTP__BIND_ADDR=127.0.0.1:19090\nCONBIRA_AUTH__JWT__ED25519__PRIVATE_KEY=cHJpdmF0ZQ==\nCONBIRA_AUTH__JWT__ED25519__PUBLIC_KEY=cHVibGlj\n",
         )?;
         Ok(Self {
             db,
@@ -145,7 +145,7 @@ async fn applies_selected_configuration_and_shows_secrets_only_when_requested() 
     }
     with_fixture(|mut fixture| async move {
         fixture.success(&["dek", "generate", "--id", "test-dek"])?;
-        let missing = fixture.run(&["config", "apply", "--key", "http", "--key", "ed25519"])?;
+        let missing = fixture.run(&["config", "apply", "--key", "http", "--key", "auth"])?;
         assert!(!missing.status.success());
         assert!(String::from_utf8_lossy(&missing.stderr).contains("requires --dek-id"));
         let count: (i64,) = sqlx::query_as("SELECT count(*) FROM conbira_app_configs")
@@ -153,7 +153,7 @@ async fn applies_selected_configuration_and_shows_secrets_only_when_requested() 
             .await?;
         assert_eq!(count.0, 0);
         fixture.success(&[
-            "config", "apply", "--key", "http", "--key", "ed25519", "--dek-id", "test-dek",
+            "config", "apply", "--key", "http", "--key", "auth", "--dek-id", "test-dek",
         ])?;
         let (http, plain_dek): (String, Option<String>) =
             sqlx::query_as("SELECT value, dek_id FROM conbira_app_configs WHERE key = 'http'")
@@ -162,15 +162,15 @@ async fn applies_selected_configuration_and_shows_secrets_only_when_requested() 
         assert!(http.contains("19090"));
         assert!(plain_dek.is_none());
         let (stored, dek): (String, String) =
-            sqlx::query_as("SELECT value, dek_id FROM conbira_app_configs WHERE key = 'ed25519'")
+            sqlx::query_as("SELECT value, dek_id FROM conbira_app_configs WHERE key = 'auth'")
                 .fetch_one(&mut fixture.db)
                 .await?;
         assert!(!stored.contains("cHJpdmF0ZQ=="));
         assert_eq!(dek, "test-dek");
-        let hidden = fixture.run(&["config", "show", "--key", "ed25519"])?;
+        let hidden = fixture.run(&["config", "show", "--key", "auth"])?;
         assert!(!hidden.status.success());
         assert!(String::from_utf8_lossy(&hidden.stderr).contains("Use --show-secret"));
-        let shown = fixture.success(&["config", "show", "--key", "ed25519", "--show-secret"])?;
+        let shown = fixture.success(&["config", "show", "--key", "auth", "--show-secret"])?;
         assert!(String::from_utf8(shown.stdout)?.contains("cHJpdmF0ZQ=="));
         let mut source = std::fs::read_to_string(&fixture.source)?;
         source.push_str("\n[tls]\ncert_chain = 'Y2VydA=='\nprivate_key = 'a2V5'\n");
@@ -193,7 +193,7 @@ async fn loads_required_settings_from_database_and_trace_from_bootstrap() -> any
     }
     with_fixture(|mut fixture| async move {
         fixture.success(&["dek", "generate", "--id", "test-dek"])?;
-        fixture.success(&["config", "apply", "--key", "http,ed25519", "--dek-id", "test-dek"])?;
+        fixture.success(&["config", "apply", "--key", "http,auth", "--dek-id", "test-dek"])?;
         let local_only = fixture.dir.path().join("local.toml");
         std::fs::write(&local_only, format!("[trace.console]\nfilter = 'trace'\n[database]\nurl = {:?}\nmax_connections = 2\n[kms]\nprovider = 'local'\nkeys = {:?}\nprimary_kek_id = 'test-kek'\n", fixture.url, fixture.keys))?;
         let bootstrap = conbira::config::BootstrapConfig::load(&local_only, Some(&fixture.dir.path().join("absent.env")))?;
@@ -203,7 +203,15 @@ async fn loads_required_settings_from_database_and_trace_from_bootstrap() -> any
         sqlx::query("INSERT INTO conbira_app_configs (key, value) VALUES ('trace', '[console]\nfilter = \"error\"')").execute(&mut fixture.db).await?;
         let config = bootstrap.load_database().await?;
         assert_eq!(config.http.bind_addr.to_string(), "127.0.0.1:19090");
-        assert_eq!(config.jwt.issuer, "conbira");
+        let jwt = config.auth.jwt.unwrap();
+        assert_eq!(jwt.access_token.issuer, "conbira");
+        assert_eq!(jwt.refresh_token.ttl_seconds, 604800);
+        assert_eq!(&*jwt.ed25519.load()?.private_key, b"private");
+        assert!(config.auth.session.is_none());
+        let keys: Vec<String> = sqlx::query_scalar(
+            "SELECT key FROM conbira_app_configs ORDER BY key"
+        ).fetch_all(&mut fixture.db).await?;
+        assert_eq!(keys, ["auth", "cache", "file_asset", "http", "trace"]);
         assert!(config.tls.is_none());
         assert_eq!(config.trace.console.as_ref().unwrap().filter.as_deref(), Some("trace"));
         let trace = fixture.run(&["config", "apply", "--key", "trace"])?;
@@ -211,4 +219,32 @@ async fn loads_required_settings_from_database_and_trace_from_bootstrap() -> any
         assert!(String::from_utf8_lossy(&trace.stderr).contains("Unknown or external configuration key"));
         Ok(())
     }).await
+}
+
+#[tokio::test]
+async fn applies_and_loads_session_only_settings_without_jwt_keys() -> anyhow::Result<()> {
+    if !isolated("applies_and_loads_session_only_settings_without_jwt_keys")? {
+        return Ok(());
+    }
+    with_fixture(|fixture| async move {
+        let mut settings: toml::Table = std::fs::read_to_string(&fixture.source)?.parse()?;
+        let auth = settings["auth"].as_table_mut().unwrap();
+        auth.remove("jwt");
+        auth.insert(
+            "session".into(),
+            toml::Value::Table(toml::Table::from_iter([("ttl_seconds".into(), 60.into())])),
+        );
+        std::fs::write(&fixture.source, toml::to_string(&settings)?)?;
+        std::fs::write(&fixture.env, "")?;
+        fixture.success(&["dek", "generate", "--id", "test-dek"])?;
+        fixture.success(&["config", "apply", "--all", "--dek-id", "test-dek"])?;
+        let config = conbira::config::BootstrapConfig::load(&fixture.source, Some(&fixture.env))?
+            .load_database()
+            .await?;
+        // 세션 전용 구성은 JWT 구성 요소 없이 DB에 저장하고 다시 읽을 수 있다.
+        assert!(config.auth.jwt.is_none());
+        assert_eq!(config.auth.session.unwrap().ttl_seconds, 60);
+        Ok(())
+    })
+    .await
 }

@@ -19,14 +19,14 @@ impl UseCase {
 pub mod endpoint {
     use axum::extract::State;
 
-    use crate::app::auth::claims::UserClaims;
+    use crate::app::auth::AuthenticatedUser;
     use crate::app::http::response::ApiResult;
     pub type ResponseData = Vec<crate::app::rbac::entity::Role>;
     pub async fn handler(
         State(usecase): State<super::UseCase>,
-        claims: UserClaims,
+        caller: AuthenticatedUser,
     ) -> ApiResult<ResponseData> {
-        claims.require_permission("rbac.read", crate::here!())?;
+        caller.require_permission("rbac.read", crate::here!())?;
         Ok(usecase.execute().await?.into())
     }
 }

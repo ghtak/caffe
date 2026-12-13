@@ -41,14 +41,14 @@ pub mod endpoint {
     use axum::extract::State;
     use uuid::Uuid;
 
-    use crate::app::auth::claims::UserClaims;
+    use crate::app::auth::AuthenticatedUser;
     use crate::app::file_asset::service::DownloadTicket;
     use crate::app::http::extract::ApiPath;
     use crate::app::http::response::ApiResult;
 
     pub async fn handler(
         State(usecase): State<super::UseCase>,
-        _caller: UserClaims,
+        _caller: AuthenticatedUser,
         ApiPath((post_id, asset_id)): ApiPath<(i64, Uuid)>,
     ) -> ApiResult<DownloadTicket> {
         Ok(usecase.execute(post_id, asset_id).await?.into())
@@ -62,7 +62,7 @@ mod tests {
         use axum::http::{Request, StatusCode};
         use tower::ServiceExt as _;
 
-        use crate::app::auth::claims::UserClaims;
+        use crate::app::auth::AuthenticatedUser;
         use crate::app::auth::entity::UserStatus;
 
         #[tokio::test]
@@ -85,7 +85,7 @@ mod tests {
                 }
                 drop(conn);
                 let container = std::sync::Arc::new(context.container().await?);
-                let token = container.jwt_token_service.issue(&user.to_string(), UserClaims::new(user, UserStatus::Active, vec![]).try_into()?)?.token;
+                let token = container.test_jwt().access.issue(&user.to_string(), AuthenticatedUser::new(user, UserStatus::Active, vec![]).try_into()?)?.token;
                 let router = crate::app::http::router(container)?;
                 let path = |post_id, id| format!("/api/board/posts/{post_id}/attachments/{id}");
                 assert_eq!(router.clone().oneshot(Request::get(path(post, attached)).body(Body::empty())?).await?.status(), StatusCode::UNAUTHORIZED);

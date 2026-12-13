@@ -28,7 +28,7 @@ impl UseCase {
 pub mod endpoint {
     use axum::extract::State;
 
-    use crate::app::auth::claims::UserClaims;
+    use crate::app::auth::AuthenticatedUser;
     use crate::app::file_asset::service::{UploadRequest, UploadTicket};
     use crate::app::http::extract::ApiJson;
     use crate::app::http::response::ApiResult;
@@ -56,7 +56,7 @@ pub mod endpoint {
 
     pub async fn handler(
         State(usecase): State<super::UseCase>,
-        caller: UserClaims,
+        caller: AuthenticatedUser,
         ApiJson(body): ApiJson<RequestBody>,
     ) -> ApiResult<UploadTicket> {
         caller.require_permission(
@@ -80,7 +80,7 @@ mod tests {
         use axum::http::{Request, StatusCode};
         use tower::ServiceExt as _;
 
-        use crate::app::auth::claims::UserClaims;
+        use crate::app::auth::AuthenticatedUser;
         use crate::app::auth::entity::UserStatus;
 
         #[tokio::test]
@@ -91,7 +91,7 @@ mod tests {
                 let user: i64 = sqlx::query_scalar("INSERT INTO conbira_auth_users (nickname) VALUES ('writer') RETURNING id").fetch_one(conn.handle().conn()).await?;
                 drop(conn);
                 let container = std::sync::Arc::new(context.container().await?);
-                let issue = |permissions: Vec<String>| -> anyhow::Result<String> { Ok(container.jwt_token_service.issue(&user.to_string(), UserClaims::new(user, UserStatus::Active, permissions).try_into()?)?.token) };
+                let issue = |permissions: Vec<String>| -> anyhow::Result<String> { Ok(container.test_jwt().access.issue(&user.to_string(), AuthenticatedUser::new(user, UserStatus::Active, permissions).try_into()?)?.token) };
                 let writer = issue(vec!["board.data.write".into()])?;
                 let other = issue(vec!["board.free.write".into(), "file_asset.manage".into()])?;
                 let router = crate::app::http::router(container)?;

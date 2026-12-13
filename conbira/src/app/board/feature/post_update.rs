@@ -20,7 +20,7 @@ impl UseCase {
     pub async fn execute(
         &self,
         id: i64,
-        caller: crate::app::auth::claims::UserClaims,
+        caller: crate::app::auth::AuthenticatedUser,
         attachments: Option<crate::app::board::service::AttachmentChanges>,
         title: &str,
         content: &str,
@@ -60,7 +60,7 @@ impl UseCase {
 pub mod endpoint {
     use axum::extract::State;
 
-    use crate::app::auth::claims::UserClaims;
+    use crate::app::auth::AuthenticatedUser;
     use crate::app::board::entity::Post;
     use crate::app::http::extract::{ApiJson, ApiPath};
     use crate::app::http::response::ApiResult;
@@ -92,7 +92,7 @@ pub mod endpoint {
 
     pub async fn handler(
         State(usecase): State<super::UseCase>,
-        caller: UserClaims,
+        caller: AuthenticatedUser,
         ApiPath(id): ApiPath<i64>,
         ApiJson(request): ApiJson<RequestBody>,
     ) -> ApiResult<Post> {
@@ -116,7 +116,7 @@ mod tests {
         use axum::http::{Request, StatusCode};
         use tower::ServiceExt as _;
 
-        use crate::app::auth::claims::UserClaims;
+        use crate::app::auth::AuthenticatedUser;
         use crate::app::auth::entity::UserStatus;
 
         #[tokio::test]
@@ -130,7 +130,7 @@ mod tests {
                 let container = std::sync::Arc::new(context.container().await?);
                 let router = crate::app::http::router(container.clone())?;
                 for (user, expected) in [(2, StatusCode::FORBIDDEN), (1, StatusCode::OK)] {
-                    let token = container.jwt_token_service.issue(&user.to_string(), UserClaims::new(user, UserStatus::Active, vec![]).try_into()?)?.token;
+                    let token = container.test_jwt().access.issue(&user.to_string(), AuthenticatedUser::new(user, UserStatus::Active, vec![]).try_into()?)?.token;
                     let response = router.clone().oneshot(Request::put("/api/board/posts/1").header("Authorization", format!("Bearer {token}")).header("Content-Type", "application/json").body(Body::from(r#"{"title":"new","content":"new body"}"#))?).await?;
                     assert_eq!(response.status(), expected);
                     let mut conn = context.db.conn().await?;

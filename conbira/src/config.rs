@@ -14,10 +14,7 @@ pub struct Config {
     pub cache: espr::cache::Config,
     pub http: espr::http::Config,
     pub tls: Option<espr::tls::Base64Config>,
-    pub jwt: espr::jwt::Config,
-    pub ed25519: espr::jwt::ed25519::Base64Config,
     pub kms: crate::key_management::Config,
-    pub argon2: espr::hash::argon2::Config,
     pub auth: crate::app::auth::Config,
     pub file_asset: crate::app::file_asset::config::Config,
 }
@@ -83,17 +80,17 @@ impl BootstrapConfig {
                         })?
                 };
             }
+            let cache = required!(Cache);
+            let auth: crate::app::auth::Config = required!(Auth);
+            auth.validate()?;
             Ok(Config {
                 trace: self.trace,
                 database: self.database,
                 kms: self.kms,
-                cache: required!(Cache),
+                cache,
                 http: required!(Http),
                 tls: read(&service, handle, Component::Tls).await?,
-                jwt: required!(Jwt),
-                ed25519: required!(Ed25519),
-                argon2: required!(Argon2),
-                auth: required!(Auth),
+                auth,
                 file_asset: required!(FileAsset),
             })
         })
@@ -118,6 +115,7 @@ impl Config {
         let config: Self = espr::config::load(path, Some("CONBIRA"))
             .map_err_internal("Failed to load configuration", crate::here!())?;
         config.kms.create_service()?;
+        config.auth.validate()?;
         Ok(config)
     }
 }
@@ -142,7 +140,7 @@ mod tests {
                     );
                     assert_eq!(kms.primary_kek_id, "test-kek-2026-01");
                     assert!(!format!("{config:?}").contains(kms.keys.as_str()));
-                    let keys = config.ed25519.load().unwrap();
+                    let keys = config.auth.jwt.unwrap().ed25519.load().unwrap();
                     assert_eq!(&*keys.private_key, b"private key");
                     assert_eq!(keys.public_key, b"public key");
                     let tls = config.tls.unwrap().load().unwrap();
@@ -188,8 +186,11 @@ mod tests {
             }
             if mode == "present" {
                 command.env("CONBIRA_TLS__PRIVATE_KEY", "cHJpdmF0ZSBrZXk=");
-                command.env("CONBIRA_ED25519__PRIVATE_KEY", "cHJpdmF0ZSBrZXk=");
-                command.env("CONBIRA_ED25519__PUBLIC_KEY", "cHVibGljIGtleQ==");
+                command.env(
+                    "CONBIRA_AUTH__JWT__ED25519__PRIVATE_KEY",
+                    "cHJpdmF0ZSBrZXk=",
+                );
+                command.env("CONBIRA_AUTH__JWT__ED25519__PUBLIC_KEY", "cHVibGljIGtleQ==");
             }
             // Configuration is loaded in a process with isolated environment
             // variables.

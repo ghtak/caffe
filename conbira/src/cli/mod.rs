@@ -83,14 +83,8 @@ async fn user_create_local(
     let db = Database::new(&config.database)
         .await
         .map_err_internal("Failed to initialize database", conbira::here!())?;
-    let password_hasher = Arc::new(
-        espr::hash::argon2::Hasher::new(&config.argon2)
-            .map_err_internal("Failed to initialize password hasher", conbira::here!())?,
-    );
-    let password_service = conbira::app::auth::service::password_hash::PasswordHashService::new(
-        password_hasher,
-        &config.auth.password_hash,
-    )?;
+    let password_service =
+        conbira::app::auth::password_hash::PasswordHashService::new(&config.auth.password_hash)?;
     let mut command: create_local::Command = request.into();
     command.role_codes = role.to_vec();
     command.status = conbira::app::auth::entity::UserStatus::Active;
@@ -123,8 +117,14 @@ fn generate_ed25519() -> Result<()> {
     let keys = espr::jwt::ed25519::Config::generate()
         .map_err_internal("Failed to generate Ed25519 keys", conbira::here!())?;
     let encoded = espr::jwt::ed25519::Base64Config::from_config(&keys);
-    println!("CONBIRA_ED25519__PRIVATE_KEY={}", *encoded.private_key);
-    println!("CONBIRA_ED25519__PUBLIC_KEY={}", encoded.public_key);
+    println!(
+        "CONBIRA_AUTH__JWT__ED25519__PRIVATE_KEY={}",
+        *encoded.private_key
+    );
+    println!(
+        "CONBIRA_AUTH__JWT__ED25519__PUBLIC_KEY={}",
+        encoded.public_key
+    );
     Ok(())
 }
 

@@ -40,7 +40,7 @@ impl UseCase {
 pub mod endpoint {
     use axum::extract::State;
 
-    use crate::app::auth::claims::UserClaims;
+    use crate::app::auth::AuthenticatedUser;
     use crate::app::board::entity::Comment;
     use crate::app::http::extract::{ApiJson, ApiPath};
     use crate::app::http::response::ApiResult;
@@ -68,7 +68,7 @@ pub mod endpoint {
 
     pub async fn handler(
         State(usecase): State<super::UseCase>,
-        caller: UserClaims,
+        caller: AuthenticatedUser,
         ApiPath(post_id): ApiPath<i64>,
         ApiJson(request): ApiJson<RequestBody>,
     ) -> ApiResult<Comment> {
@@ -86,7 +86,7 @@ mod tests {
         use axum::http::{Request, StatusCode};
         use tower::ServiceExt as _;
 
-        use crate::app::auth::claims::UserClaims;
+        use crate::app::auth::AuthenticatedUser;
         use crate::app::auth::entity::UserStatus;
 
         #[tokio::test]
@@ -98,7 +98,7 @@ mod tests {
                 sqlx::raw_sql("INSERT INTO conbira_auth_users (nickname, status) VALUES ('author', 'active'); INSERT INTO conbira_posts (board_slug, author_id, title) VALUES ('free', 1, 'first'), ('free', 1, 'second'), ('free', 1, 'deleted'); UPDATE conbira_posts SET deleted_at = CURRENT_TIMESTAMP WHERE id = 3;").execute(conn.handle().conn()).await?;
                 drop(conn);
                 let container = std::sync::Arc::new(context.container().await?);
-                let token = container.jwt_token_service.issue("1", UserClaims::new(1, UserStatus::Active, vec![]).try_into()?)?.token;
+                let token = container.test_jwt().access.issue("1", AuthenticatedUser::new(1, UserStatus::Active, vec![]).try_into()?)?.token;
                 let router = crate::app::http::router(container)?;
                 for (post_id, body, expected) in [
                     (1, r#"{"content":"root"}"#, StatusCode::OK),

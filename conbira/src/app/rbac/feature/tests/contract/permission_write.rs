@@ -12,7 +12,8 @@ async fn permission_writes_require_manage_permission() -> anyhow::Result<()> {
         let claims =
             serde_json::json!({"id": 42, "status": "active", "permissions": ["rbac.read"]});
         let token = container
-            .jwt_token_service
+            .test_jwt()
+            .access
             .issue("42", claims.as_object().unwrap().clone())?
             .token;
         for (method, path, body) in [
@@ -55,7 +56,7 @@ async fn creates_and_deletes_permissions_but_rejects_assigned_permission() -> an
 let router = crate::app::http::router(Arc::clone(&container))?;
     let claims = serde_json::json!({"id": 42, "status": "active", "permissions": ["rbac.permission.manage"]});
     let token = container
-        .jwt_token_service
+        .test_jwt().access
         .issue("42", claims.as_object().unwrap().clone())?
         .token;
     let create = Request::builder()

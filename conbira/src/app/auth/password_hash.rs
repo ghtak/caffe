@@ -7,6 +7,7 @@ use crate::error::ResultExt as _;
 
 #[derive(Debug, Clone, serde::Deserialize)]
 pub struct Config {
+    pub argon2: espr::hash::argon2::Config,
     pub max_concurrency: usize,
     pub wait_timeout_seconds: u64,
 }
@@ -19,7 +20,7 @@ pub struct PasswordHashService {
 }
 
 impl PasswordHashService {
-    pub fn new(hasher: Arc<espr::hash::argon2::Hasher>, config: &Config) -> crate::Result<Self> {
+    pub fn new(config: &Config) -> crate::Result<Self> {
         if config.max_concurrency == 0
             || config.max_concurrency > tokio::sync::Semaphore::MAX_PERMITS
             || config.wait_timeout_seconds == 0
@@ -31,7 +32,10 @@ impl PasswordHashService {
             .at(crate::here!()));
         }
         Ok(Self {
-            hasher,
+            hasher: Arc::new(
+                espr::hash::argon2::Hasher::new(&config.argon2)
+                    .map_err_internal("Failed to initialize password hasher", crate::here!())?,
+            ),
             permits: Arc::new(tokio::sync::Semaphore::new(config.max_concurrency)),
             wait_timeout: Duration::from_secs(config.wait_timeout_seconds),
         })
@@ -77,14 +81,11 @@ mod tests {
         max_concurrency: usize,
         wait_timeout_seconds: u64,
     ) -> crate::Result<PasswordHashService> {
-        let hasher = Arc::new(espr::hash::argon2::Hasher::new(&Default::default()).unwrap());
-        PasswordHashService::new(
-            hasher,
-            &Config {
-                max_concurrency,
-                wait_timeout_seconds,
-            },
-        )
+        PasswordHashService::new(&Config {
+            argon2: Default::default(),
+            max_concurrency,
+            wait_timeout_seconds,
+        })
     }
 
     mod contract {

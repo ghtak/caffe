@@ -19,14 +19,14 @@ impl UseCase {
 pub mod endpoint {
     use axum::extract::State;
 
-    use crate::app::auth::claims::UserClaims;
+    use crate::app::auth::AuthenticatedUser;
     use crate::app::http::response::ApiResult;
     pub type ResponseData = Vec<crate::app::rbac::entity::Permission>;
     pub async fn handler(
         State(usecase): State<super::UseCase>,
-        claims: UserClaims,
+        caller: AuthenticatedUser,
     ) -> ApiResult<ResponseData> {
-        claims.require_permission("rbac.read", crate::here!())?;
+        caller.require_permission("rbac.read", crate::here!())?;
         Ok(usecase.execute().await?.into())
     }
 }
@@ -47,7 +47,8 @@ mod tests {
                 let router = crate::app::http::router(Arc::clone(&container))?;
                 let issue = |subject: &str, user: serde_json::Value| -> anyhow::Result<String> {
                     Ok(container
-                        .jwt_token_service
+                        .test_jwt()
+                        .access
                         .issue(subject, user.as_object().unwrap().clone())?
                         .token)
                 };
@@ -96,7 +97,8 @@ mod tests {
                 let claims =
                     serde_json::json!({"id": 42, "status": "active", "permissions": ["rbac.read"]});
                 let allowed = container
-                    .jwt_token_service
+                    .test_jwt()
+                    .access
                     .issue("42", claims.as_object().unwrap().clone())?
                     .token;
                 let request = || {

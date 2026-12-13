@@ -53,7 +53,7 @@ const MIGRATIONS: &[&str] = &[
 pub(crate) struct TestContext {
     pub db: Arc<crate::app::db::Database>,
     schema: String,
-    config: crate::config::Config,
+    pub config: crate::config::Config,
     _dir: TestDir,
 }
 
@@ -108,7 +108,7 @@ impl TestContext {
             crate::config::Config::load(&config_path, Some(&dir.0.join("missing.env")))?;
         app_config.cache.url =
             std::env::var("CAFFE_CACHE_URL").unwrap_or_else(|_| "redis://192.168.1.20:6379".into());
-        app_config.ed25519 =
+        app_config.auth.jwt.as_mut().unwrap().ed25519 =
             espr::jwt::ed25519::Base64Config::from_config(&espr::jwt::ed25519::Config::generate()?);
         app_config.file_asset.s3.access_key_id = "test-access".into();
         app_config.file_asset.s3.secret_access_key = "test-secret".into();
@@ -187,5 +187,11 @@ impl TestContext {
             (Err(error), _) => Err(error),
             (Ok(()), cleanup) => cleanup,
         }
+    }
+}
+
+impl Container {
+    pub(crate) fn test_jwt(&self) -> &crate::app::auth::jwt::JwtService {
+        self.auth.jwt.as_ref().expect("JWT enabled in test fixture")
     }
 }

@@ -25,7 +25,7 @@ impl UseCase {
     }
     pub async fn execute(
         &self,
-        caller: crate::app::auth::claims::UserClaims,
+        caller: crate::app::auth::AuthenticatedUser,
         command: Command,
     ) -> crate::Result<Post> {
         self.db
@@ -59,7 +59,7 @@ impl UseCase {
 pub mod endpoint {
     use axum::extract::State;
 
-    use crate::app::auth::claims::UserClaims;
+    use crate::app::auth::AuthenticatedUser;
     use crate::app::board::entity::Post;
     use crate::app::http::extract::ApiJson;
     use crate::app::http::response::ApiResult;
@@ -94,7 +94,7 @@ pub mod endpoint {
 
     pub async fn handler(
         State(usecase): State<super::UseCase>,
-        caller: UserClaims,
+        caller: AuthenticatedUser,
         ApiJson(request): ApiJson<RequestBody>,
     ) -> ApiResult<Post> {
         caller.require_permission(
@@ -123,7 +123,7 @@ mod tests {
         use axum::http::{Request, StatusCode};
         use tower::ServiceExt as _;
 
-        use crate::app::auth::claims::UserClaims;
+        use crate::app::auth::AuthenticatedUser;
         use crate::app::auth::entity::UserStatus;
 
         #[tokio::test]
@@ -138,7 +138,7 @@ mod tests {
                 let container = std::sync::Arc::new(context.container().await?);
                 let router = crate::app::http::router(container.clone())?;
                 for board_slug in ["free", "notice", "data"] {
-                    let token = container.jwt_token_service.issue(&author_id.to_string(), UserClaims::new(author_id, UserStatus::Active, vec![format!("board.{board_slug}.write")]).try_into()?)?.token;
+                    let token = container.test_jwt().access.issue(&author_id.to_string(), AuthenticatedUser::new(author_id, UserStatus::Active, vec![format!("board.{board_slug}.write")]).try_into()?)?.token;
                     let response = router.clone().oneshot(Request::post("/api/board/posts")
                         .header("Authorization", format!("Bearer {token}"))
                         .header("Content-Type", "application/json")
@@ -174,7 +174,7 @@ mod tests {
                 for board_slug in ["free", "notice", "data"] {
                     let other_board = if board_slug == "free" { "notice" } else { "free" };
                     for permissions in [vec![], vec![format!("board.{other_board}.write")], vec![format!("board.{board_slug}.manage")]] {
-                        let token = container.jwt_token_service.issue("1", UserClaims::new(1, UserStatus::Active, permissions).try_into()?)?.token;
+                        let token = container.test_jwt().access.issue("1", AuthenticatedUser::new(1, UserStatus::Active, permissions).try_into()?)?.token;
                         let response = router.clone().oneshot(Request::post("/api/board/posts")
                             .header("Authorization", format!("Bearer {token}"))
                             .header("Content-Type", "application/json")
@@ -256,7 +256,7 @@ mod tests {
                     .execute(conn.handle().conn()).await?;
                 drop(conn);
                 let container = context.container().await?;
-                let result = super::super::UseCase::new(Arc::clone(&context.db), Arc::clone(&container.file_asset_service)).execute( crate::app::auth::claims::UserClaims::new(1, crate::app::auth::entity::UserStatus::Active, vec![]), super::super::Command {
+                let result = super::super::UseCase::new(Arc::clone(&context.db), Arc::clone(&container.file_asset_service)).execute( crate::app::auth::AuthenticatedUser::new(1, crate::app::auth::entity::UserStatus::Active, vec![]), super::super::Command {
                     board_slug: "free".into(), attachments: None, title: "title".into(), content: "rejected".into(),
                 }).await;
                 let mut conn = context.db.conn().await?;
@@ -277,7 +277,7 @@ mod attachment_tests {
     use axum::http::{Request, StatusCode};
     use tower::ServiceExt as _;
 
-    use crate::app::auth::claims::UserClaims;
+    use crate::app::auth::AuthenticatedUser;
     use crate::app::auth::entity::UserStatus;
 
     #[tokio::test]
@@ -295,7 +295,7 @@ mod attachment_tests {
                 container.file_asset = crate::app::file_asset::usecase::FileAssetUseCases::new(&container.db, &container.file_asset_service);
                 container.board = crate::app::board::usecase::BoardUseCases::new(&container.db, &container.file_asset_service);
                 let container = std::sync::Arc::new(container);
-            let token = container.jwt_token_service.issue(&user.to_string(), UserClaims::new(user, UserStatus::Active, vec!["board.data.write".into()]).try_into()?)?.token;
+            let token = container.test_jwt().access.issue(&user.to_string(), AuthenticatedUser::new(user, UserStatus::Active, vec!["board.data.write".into()]).try_into()?)?.token;
             let router = crate::app::http::router(container)?;
             let body = serde_json::json!({"board_slug":"data", "title":"title", "content":"body", "attachments":{"attach_file_ids":[asset],"detach_file_ids":[]}});
             let response = router.clone().oneshot(Request::post("/api/board/posts").header("Authorization", format!("Bearer {token}")).header("Content-Type", "application/json").body(Body::from(body.to_string()))?).await?;

@@ -1,4 +1,4 @@
-use crate::app::auth::entity::RefreshToken;
+use super::super::refresh_token::RefreshToken;
 use crate::app::db::Handle;
 use crate::error::ResultExt as _;
 

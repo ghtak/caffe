@@ -50,7 +50,7 @@ mod tests {
         use axum::http::{Request, StatusCode};
         use tower::ServiceExt as _;
 
-        use crate::app::auth::claims::UserClaims;
+        use crate::app::auth::AuthenticatedUser;
         use crate::app::auth::entity::UserStatus;
 
         #[tokio::test]
@@ -64,7 +64,7 @@ mod tests {
                 }
                 drop(conn);
                 let container = std::sync::Arc::new(context.container().await?);
-                let issue = |permissions: Vec<String>| -> anyhow::Result<String> { Ok(container.jwt_token_service.issue(&user.to_string(), UserClaims::new(user, UserStatus::Active, permissions).try_into()?)?.token) };
+                let issue = |permissions: Vec<String>| -> anyhow::Result<String> { Ok(container.test_jwt().access.issue(&user.to_string(), AuthenticatedUser::new(user, UserStatus::Active, permissions).try_into()?)?.token) };
                 let reader = issue(vec!["file_asset.list.read".into()])?;
                 let other = issue(vec![])?;
                 let router = crate::app::http::router(container)?;
@@ -90,7 +90,7 @@ mod tests {
                 let user: i64 = sqlx::query_scalar("INSERT INTO conbira_auth_users (nickname) VALUES ('writer') RETURNING id").fetch_one(conn.handle().conn()).await?;
                 drop(conn);
                 let container = std::sync::Arc::new(context.container().await?);
-                let issue = |permissions: Vec<String>| -> anyhow::Result<String> { Ok(container.jwt_token_service.issue(&user.to_string(), UserClaims::new(user, UserStatus::Active, permissions).try_into()?)?.token) };
+                let issue = |permissions: Vec<String>| -> anyhow::Result<String> { Ok(container.test_jwt().access.issue(&user.to_string(), AuthenticatedUser::new(user, UserStatus::Active, permissions).try_into()?)?.token) };
                 let manager = issue(vec!["file_asset.manage".into()])?;
                 let reader = issue(vec!["file_asset.list.read".into()])?;
                 let router = crate::app::http::router(container)?;
@@ -118,7 +118,7 @@ mod download_tests {
         use axum::http::{Request, StatusCode};
         use tower::ServiceExt as _;
 
-        use crate::app::auth::claims::UserClaims;
+        use crate::app::auth::AuthenticatedUser;
         use crate::app::auth::entity::UserStatus;
 
         #[tokio::test]
@@ -131,7 +131,7 @@ mod download_tests {
                 sqlx::query("INSERT INTO conbira_file_assets (id, status, uploaded_by, s3_bucket, s3_object_key, original_filename, size_bytes, content_type) VALUES ($1, 'attached', $2, 'bucket', 'key', 'report.txt', 4, 'text/plain')").bind(id).bind(user).execute(conn.handle().conn()).await?;
                 drop(conn);
                 let container = std::sync::Arc::new(context.container().await?);
-                let issue = |permissions: Vec<String>| -> anyhow::Result<String> { Ok(container.jwt_token_service.issue(&user.to_string(), UserClaims::new(user, UserStatus::Active, permissions).try_into()?)?.token) };
+                let issue = |permissions: Vec<String>| -> anyhow::Result<String> { Ok(container.test_jwt().access.issue(&user.to_string(), AuthenticatedUser::new(user, UserStatus::Active, permissions).try_into()?)?.token) };
                 let reader = issue(vec!["file_asset.list.read".into()])?;
                 let other = issue(vec!["file_asset.manage".into()])?;
                 let router = crate::app::http::router(container)?;
@@ -159,7 +159,7 @@ mod delete_tests {
         use axum::http::{Request, StatusCode};
         use tower::ServiceExt as _;
 
-        use crate::app::auth::claims::UserClaims;
+        use crate::app::auth::AuthenticatedUser;
         use crate::app::auth::entity::UserStatus;
 
         #[tokio::test]
@@ -175,7 +175,7 @@ mod delete_tests {
                 }
                 drop(conn);
                 let container = std::sync::Arc::new(context.container().await?);
-                let issue = |permissions: Vec<String>| -> anyhow::Result<String> { Ok(container.jwt_token_service.issue(&user.to_string(), UserClaims::new(user, UserStatus::Active, permissions).try_into()?)?.token) };
+                let issue = |permissions: Vec<String>| -> anyhow::Result<String> { Ok(container.test_jwt().access.issue(&user.to_string(), AuthenticatedUser::new(user, UserStatus::Active, permissions).try_into()?)?.token) };
                 let manager = issue(vec!["file_asset.manage".into()])?;
                 let reader = issue(vec!["file_asset.list.read".into()])?;
                 let router = crate::app::http::router(container)?;
@@ -203,7 +203,7 @@ mod attach_tests {
         use axum::http::{Request, StatusCode};
         use tower::ServiceExt as _;
 
-        use crate::app::auth::claims::UserClaims;
+        use crate::app::auth::AuthenticatedUser;
         use crate::app::auth::entity::UserStatus;
 
         #[tokio::test]
@@ -220,7 +220,7 @@ mod attach_tests {
                 container.file_asset_service = std::sync::Arc::new(service);
                 container.file_asset = crate::app::file_asset::usecase::FileAssetUseCases::new(&container.db, &container.file_asset_service);
                 let container = std::sync::Arc::new(container);
-                let issue = |permissions: Vec<String>| -> anyhow::Result<String> { Ok(container.jwt_token_service.issue(&user.to_string(), UserClaims::new(user, UserStatus::Active, permissions).try_into()?)?.token) };
+                let issue = |permissions: Vec<String>| -> anyhow::Result<String> { Ok(container.test_jwt().access.issue(&user.to_string(), AuthenticatedUser::new(user, UserStatus::Active, permissions).try_into()?)?.token) };
                 let reader = issue(vec!["file_asset.list.read".into()])?;
                 let manager = issue(vec!["file_asset.manage".into()])?;
                 let router = crate::app::http::router(container)?;
@@ -244,7 +244,7 @@ mod cleanup_tests {
         use axum::http::{Request, StatusCode};
         use tower::ServiceExt as _;
 
-        use crate::app::auth::claims::UserClaims;
+        use crate::app::auth::AuthenticatedUser;
         use crate::app::auth::entity::UserStatus;
 
         #[tokio::test]
@@ -255,7 +255,7 @@ mod cleanup_tests {
                 let user: i64 = sqlx::query_scalar("INSERT INTO conbira_auth_users (nickname) VALUES ('cleanup manager') RETURNING id").fetch_one(conn.handle().conn()).await?;
                 drop(conn);
                 let container = std::sync::Arc::new(context.container().await?);
-                let issue = |permissions: Vec<String>| -> anyhow::Result<String> { Ok(container.jwt_token_service.issue(&user.to_string(), UserClaims::new(user, UserStatus::Active, permissions).try_into()?)?.token) };
+                let issue = |permissions: Vec<String>| -> anyhow::Result<String> { Ok(container.test_jwt().access.issue(&user.to_string(), AuthenticatedUser::new(user, UserStatus::Active, permissions).try_into()?)?.token) };
                 let reader = issue(vec!["file_asset.list.read".into()])?;
                 let manager = issue(vec!["file_asset.manage".into()])?;
                 let router = crate::app::http::router(container)?;

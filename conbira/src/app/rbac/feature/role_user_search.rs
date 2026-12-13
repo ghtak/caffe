@@ -60,7 +60,7 @@ impl UseCase {
 pub mod endpoint {
     use axum::extract::State;
 
-    use crate::app::auth::claims::UserClaims;
+    use crate::app::auth::AuthenticatedUser;
     use crate::app::auth::entity::UserStatus;
     use crate::app::http::extract::{ApiPath, ApiQuery};
     use crate::app::http::response::ApiResult;
@@ -94,11 +94,11 @@ pub mod endpoint {
 
     pub async fn handler(
         State(usecase): State<super::UseCase>,
-        claims: UserClaims,
+        caller: AuthenticatedUser,
         ApiPath(role_id): ApiPath<i64>,
         ApiQuery(query): ApiQuery<RequestQuery>,
     ) -> ApiResult<ResponseData> {
-        claims.require_permissions(&["rbac.read", "auth.user.read"], crate::here!())?;
+        caller.require_permissions(&["rbac.read", "auth.user.read"], crate::here!())?;
         let page = query.page.unwrap_or(1);
         let page_size = query.page_size.unwrap_or(20);
         let output = usecase

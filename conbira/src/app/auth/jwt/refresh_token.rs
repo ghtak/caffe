@@ -3,8 +3,7 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use rand_core::{OsRng, RngCore as _};
 use sha2::{Digest as _, Sha256};
 
-use crate::app::auth::entity::RefreshToken;
-use crate::app::auth::repository::refresh_token;
+use super::repository::refresh_token as repository;
 use crate::app::db::Handle;
 use crate::error::ResultExt as _;
 
@@ -13,6 +12,18 @@ pub struct Config {
     pub ttl_seconds: u64,
     pub absolute_ttl_seconds: u64,
 }
+#[derive(PartialEq)]
+pub struct RefreshToken {
+    pub id: i64,
+    pub user_id: i64,
+    pub token_hash: String,
+    pub expires_at: jiff::Timestamp,
+    pub absolute_expires_at: jiff::Timestamp,
+    pub revoked_at: Option<jiff::Timestamp>,
+    pub revoke_reason: Option<String>,
+    pub created_at: jiff::Timestamp,
+}
+
 pub struct RefreshTokenService {
     config: Config,
 }
@@ -21,6 +32,7 @@ pub struct IssuedRefreshToken {
 }
 
 impl RefreshTokenService {
+    pub(super) fn ttl_seconds(&self) -> u64 { self.config.ttl_seconds }
     pub fn new(config: Config) -> Self { Self { config } }
     pub async fn issue(
         &self,
@@ -35,7 +47,7 @@ impl RefreshTokenService {
             .try_fill_bytes(&mut bytes)
             .map_err_internal("Failed to generate refresh token", crate::here!())?;
         let token = URL_SAFE_NO_PAD.encode(bytes);
-        refresh_token::insert(
+        repository::insert(
             handle,
             user_id,
             &token_hash(&token),
@@ -50,7 +62,7 @@ impl RefreshTokenService {
         handle: &mut Handle<'_>,
         token: &str,
     ) -> crate::Result<Option<RefreshToken>> {
-        let record = refresh_token::find_for_update(handle, &token_hash(token)).await?;
+        let record = repository::find_for_update(handle, &token_hash(token)).await?;
         let now = jiff::Timestamp::now();
         Ok(record.filter(|r| {
             r.revoked_at.is_none() && r.expires_at > now && r.absolute_expires_at > now
@@ -64,12 +76,12 @@ impl RefreshTokenService {
     ) -> crate::Result<()> {
         let expires_at = expiration(now, self.config.ttl_seconds)?.min(record.absolute_expires_at);
         if expires_at > record.expires_at {
-            refresh_token::extend_expiration(handle, record.id, expires_at).await?;
+            repository::extend_expiration(handle, record.id, expires_at).await?;
         }
         Ok(())
     }
     pub async fn revoke(&self, handle: &mut Handle<'_>, token: &str) -> crate::Result<()> {
-        refresh_token::revoke(handle, &token_hash(token)).await
+        repository::revoke(handle, &token_hash(token)).await
     }
 }
 fn expiration(now: jiff::Timestamp, ttl_seconds: u64) -> crate::Result<jiff::Timestamp> {

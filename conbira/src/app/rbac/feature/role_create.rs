@@ -22,7 +22,7 @@ impl UseCase {
 pub mod endpoint {
     use axum::extract::State;
 
-    use crate::app::auth::claims::UserClaims;
+    use crate::app::auth::AuthenticatedUser;
     use crate::app::http::extract::ApiJson;
     use crate::app::http::response::ApiResult;
     #[derive(Debug, serde::Deserialize, espr_derive::Validate)]
@@ -34,10 +34,10 @@ pub mod endpoint {
     pub type ResponseData = crate::app::rbac::entity::Role;
     pub async fn handler(
         State(usecase): State<super::UseCase>,
-        claims: UserClaims,
+        caller: AuthenticatedUser,
         ApiJson(request): ApiJson<RequestBody>,
     ) -> ApiResult<ResponseData> {
-        claims.require_permission("rbac.role.manage", crate::here!())?;
+        caller.require_permission("rbac.role.manage", crate::here!())?;
         let command = crate::app::rbac::repository::role::NewRole {
             code: request.code,
             name: request.name,

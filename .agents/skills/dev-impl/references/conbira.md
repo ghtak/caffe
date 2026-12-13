@@ -35,16 +35,41 @@ src/app/<domain>/
 ├── feature/            # 비공개(mod feature;). 유스케이스별 1파일 (<action>.rs)
 │   ├── mod.rs
 │   └── <action>.rs     # UseCase 구조체, 실행 입력, endpoint 모듈
-├── service.rs          # 선택. 복수 feature 공유 도메인/인프라 서비스 (또는 service/*.rs)
+├── <name>.rs           # 선택. 기능 이름으로 구분한 공유 모듈 (예: password_hash.rs)
+├── <name>/             # 선택. 여러 파일로 나눈 기능 모듈 (예: jwt/, session/)
 ├── config.rs           # 선택. 도메인 설정 구조체
 ├── <port>.rs           # 선택. 외부 시스템·도메인 간 경계 포트/어댑터 (예: s3.rs, access.rs)
 └── tests/              # 선택. 도메인 통합/HTTP 테스트 (또는 각 파일 내 #[cfg(test)])
 ```
 
+### 공유 기능의 위치
+
+- 여러 유스케이스가 쓰는 정책이나 외부 연동은 소유 도메인 바로 아래에 기능 이름으로 둔다. 타입명이 `Service`로 끝나거나 호출자가 여러 곳이라는 이유만으로 `service/` 디렉터리를 만들지 않는다.
+- 한 기능의 설정, HTTP 처리, 저장소 등을 따로 살펴볼 필요가 생기면 같은 이름의 디렉터리로 확장한다. 한 모듈의 주요 동작을 함께 읽는 편이 명확하면 그 안에 `service.rs`를 둘 수 있다. 예를 들어 `auth/jwt/service.rs`는 토큰 발급·갱신·로그아웃을 모은다.
+
+인증 도메인의 주요 파일은 다음과 같다.
+
+```text
+src/app/auth/
+├── mod.rs              # 인증 설정과 활성화한 방식별 라우트 조립
+├── google_oidc.rs      # GoogleOidcService와 설정
+├── password_hash.rs    # PasswordHashService와 설정
+├── feature/            # 로그인 신원 확인과 사용자 관리
+├── jwt/
+│   ├── api.rs          # JSON으로 리프레시 토큰 전달
+│   ├── web.rs          # 쿠키로 리프레시 토큰 전달
+│   ├── service.rs      # JwtService
+│   └── repository/     # 리프레시 토큰 저장소
+└── session/
+    ├── api.rs          # 로그인, 사용자 조회, 로그아웃
+    ├── id.rs           # 세션 ID 생성·파싱과 캐시 키 계산
+    └── service.rs      # SessionService
+```
+
 ### `mod.rs` 규칙
 - `mod feature;`로 기능 구현을 감추고 `pub mod usecase;`로 도메인 조립 모듈을 공개한다.
 - CLI 등 외부 호출자가 필요한 기능만 재노출한다. 예를 들어 `auth/mod.rs`는 `pub use feature::user_create_local;`을 선언한다.
-- `router() -> axum::Router<Arc<Container>>`에서 경로와 메서드를 `feature::<action>::endpoint::handler`에 연결한다. 새 도메인은 `app/http.rs`에서 공개 API 경로에 맞춰 마운트한다.
+- 도메인 라우터에서 일반 기능은 `feature::<action>::endpoint::handler`에 연결한다. 자체 라우터가 있는 하위 모듈은 `auth/mod.rs`의 `jwt`, `session`처럼 `nest`로 연결한다. 새 도메인은 `app/http.rs`에서 공개 API 경로에 맞춰 마운트한다.
 
 ## 3. 기능 구현과 의존성 조립
 
@@ -68,7 +93,8 @@ pub async fn handler(
 }
 ```
 
-- 여러 HTTP 진입점은 같은 기능을 재사용할 수 있다. `auth/feature/web_session.rs`는 로그인 등의 `UseCase`와 `SessionConfig`를 각각 추출하고 쿠키를 처리한다. 추출한 값만 응답하는 `auth/feature/me.rs`처럼 실행할 작업이 없으면 별도 `UseCase`를 만들지 않는다.
+- `auth/jwt/api.rs`, `auth/jwt/web.rs`, `auth/session/api.rs`의 로그인 핸들러는 같은 로그인 `UseCase`로 사용자 ID를 얻는다. 이후 JWT 핸들러는 `JwtService`로 토큰을 발급하고 세션 핸들러는 `SessionLogin`으로 세션을 발급한다.
+- `auth/session/api.rs`의 `me`처럼 추출한 값만 응답할 때는 별도 `UseCase`를 만들지 않는다.
 
 ### `usecase.rs`와 `Container` — 생성과 상태 추출
 1. 도메인의 `<Domain>UseCases`에 기능별 필드를 추가한다. 예를 들어 `SampleUseCases::new`에서 `sample_create: feature::sample_create::UseCase::new(Arc::clone(db))`로 조립한다.
@@ -103,8 +129,8 @@ impl axum::extract::FromRef<Arc<Container>> for feature::sample_create::UseCase 
 - 타임스탬프는 `#[sqlx(try_from = "jiff_sqlx::Timestamp")] pub created_at: jiff::Timestamp` 관례를 따른다.
 - 상태 전이·불변식 검증은 엔터티 메서드에서 수행하고 위반 시 `crate::Error::new(Code::InvalidRequest, ...).at(crate::here!())`를 반환한다.
 
-### 외부 시스템과 공유 서비스
-- 여러 기능이 공유하는 외부 연동이나 정책은 해당 도메인의 서비스에 둔다. 기존 서비스와 포트를 먼저 확인하고 교체가 필요한 경계에만 추상화를 추가한다.
+### 외부 시스템 연동
+- 도메인에 이미 있는 연동 모듈과 포트를 먼저 확인한다. 구현을 교체할 필요가 있는 경계에만 추상화를 추가한다.
 
 ## 5. 오류와 테스트
 

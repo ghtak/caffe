@@ -7,7 +7,8 @@ use tower::ServiceExt as _;
 fn token(container: &crate::app::Container, permissions: &[&str]) -> anyhow::Result<String> {
     let claims = serde_json::json!({"id": 42, "status": "active", "permissions": permissions});
     Ok(container
-        .jwt_token_service
+        .test_jwt()
+        .access
         .issue("42", claims.as_object().unwrap().clone())?
         .token)
 }
