@@ -12,7 +12,7 @@ use tracing_appender::rolling::{RollingFileAppender, Rotation};
 use tracing_opentelemetry::OpenTelemetrySpanExt as _;
 use tracing_subscriber::layer::SubscriberExt as _;
 use tracing_subscriber::util::SubscriberInitExt as _;
-use tracing_subscriber::{EnvFilter, Layer as _, Registry, fmt};
+use tracing_subscriber::{EnvFilter, Layer as _, Registry, fmt, reload};
 
 pub mod exporter;
 
@@ -100,8 +100,47 @@ fn default_buffered_lines_limit() -> usize {
 
 fn default_lossy() -> bool { true }
 
+type ReloadHandle = reload::Handle<EnvFilter, Registry>;
+
+/// Changes log filters without changing the OpenTelemetry layer.
+#[derive(Clone)]
+pub struct FilterHandle {
+    console: Option<ReloadHandle>,
+    file: Option<ReloadHandle>,
+}
+
+impl FilterHandle {
+    /// Replaces the console filter, overriding the initial RUST_LOG setting.
+    pub fn set_console(&self, filter: &str) -> crate::Result<()> {
+        let handle = self
+            .console
+            .as_ref()
+            .ok_or_else(|| crate::Error::InvalidState("console logging is disabled".into()))?;
+        Self::replace(handle, filter)
+    }
+
+    /// Replaces the file filter, overriding the initial RUST_LOG setting.
+    pub fn set_file(&self, filter: &str) -> crate::Result<()> {
+        let handle = self
+            .file
+            .as_ref()
+            .ok_or_else(|| crate::Error::InvalidState("file logging is disabled".into()))?;
+        Self::replace(handle, filter)
+    }
+
+    fn replace(handle: &ReloadHandle, filter: &str) -> crate::Result<()> {
+        let filter = EnvFilter::try_new(filter)
+            .map_err(|error| crate::Error::InvalidParameter(error.to_string().into()))?;
+        handle
+            .reload(filter)
+            .context("failed to reload log filter")?;
+        Ok(())
+    }
+}
+
 #[must_use = "keep this guard alive until application shutdown"]
 pub struct TracingGuard {
+    filters: FilterHandle,
     _workers: Vec<WorkerGuard>,
     provider: Option<SdkTracerProvider>,
 }
@@ -115,6 +154,8 @@ impl Drop for TracingGuard {
 }
 
 impl TracingGuard {
+    pub fn filters(&self) -> FilterHandle { self.filters.clone() }
+
     /// Flushes pending spans without blocking the async runtime thread.
     pub async fn shutdown(mut self) -> crate::Result<()> {
         let provider = self
@@ -131,6 +172,10 @@ impl TracingGuard {
 
 pub fn initialize(config: &Config) -> crate::Result<TracingGuard> {
     let mut guards = Vec::new();
+    let mut filters = FilterHandle {
+        console: None,
+        file: None,
+    };
     let mut builder = SdkTracerProvider::builder();
     if let Some(exporter) = &config.exporter {
         builder = exporter::configure(builder, exporter)?;
@@ -139,7 +184,8 @@ pub fn initialize(config: &Config) -> crate::Result<TracingGuard> {
     let tracer = provider.tracer("espr");
 
     let console = config.console.as_ref().map(|v| {
-        let filter = resolve_filter(v.filter.as_deref());
+        let (filter, handle) = reload::Layer::new(resolve_filter(v.filter.as_deref()));
+        filters.console = Some(handle);
         let (writer, guard) = NonBlockingBuilder::default()
             .buffered_lines_limit(v.buffered_lines_limit)
             .lossy(v.lossy)
@@ -157,7 +203,8 @@ pub fn initialize(config: &Config) -> crate::Result<TracingGuard> {
         .file
         .as_ref()
         .map(|v| -> anyhow::Result<_> {
-            let filter = resolve_filter(v.filter.as_deref());
+            let (filter, handle) = reload::Layer::new(resolve_filter(v.filter.as_deref()));
+            filters.file = Some(handle);
 
             let appender = RollingFileAppender::builder()
                 .rotation(Rotation::DAILY)
@@ -186,13 +233,13 @@ pub fn initialize(config: &Config) -> crate::Result<TracingGuard> {
         .transpose()?;
 
     Registry::default()
-        .with(console)
-        .with(file)
+        .with(tracing_subscriber::Layer::and_then(console, file))
         .with(tracing_opentelemetry::layer().with_tracer(tracer))
         .try_init()
         .context("failed to install the global tracing subscriber")?;
 
     Ok(TracingGuard {
+        filters,
         _workers: guards,
         provider: Some(provider),
     })
@@ -265,6 +312,80 @@ mod tests {
         }
 
         #[test]
+        fn runtime_filters_change_independently_and_reject_invalid_updates() {
+            const LOG_DIR: &str = "ESPR_RELOAD_TEST_DIR";
+            if let Some(directory) = std::env::var_os(LOG_DIR) {
+                let guard = initialize(&Config {
+                    console: Some(Console {
+                        filter: None,
+                        buffered_lines_limit: default_buffered_lines_limit(),
+                        lossy: false,
+                        ansi: false,
+                    }),
+                    file: Some(File {
+                        filter: None,
+                        directory: directory.into(),
+                        filename_prefix: "reload".into(),
+                        buffered_lines_limit: default_buffered_lines_limit(),
+                        lossy: false,
+                    }),
+                    exporter: None,
+                })
+                .unwrap();
+                let filters = guard.filters();
+                let emit = |message: &str| tracing::debug!(target: "probe", "{message}");
+                emit("initially hidden");
+                filters.set_console("info,probe=debug").unwrap();
+                emit("console only");
+                filters.set_file("debug").unwrap();
+                filters.set_console("off").unwrap();
+
+                // An invalid replacement leaves the file filter at debug.
+                assert!(matches!(
+                    filters.set_file("probe=invalid"),
+                    Err(crate::Error::InvalidParameter(_))
+                ));
+                emit("file only");
+                assert!(
+                    tracing::info_span!("request")
+                        .context()
+                        .span()
+                        .span_context()
+                        .is_valid()
+                );
+                return;
+            }
+
+            let directory = crate::test_support::TestDir::new("reload").unwrap();
+            let output = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", "tracing::tests::contract::runtime_filters_change_independently_and_reject_invalid_updates"])
+                .env(LOG_DIR, directory.path())
+                .env("RUST_LOG", "warn")
+                .output().unwrap();
+            let console = String::from_utf8_lossy(&output.stderr);
+            assert!(
+                output.status.success(),
+                "{}\n{console}",
+                String::from_utf8_lossy(&output.stdout)
+            );
+            let file = std::fs::read_dir(directory.path())
+                .unwrap()
+                .next()
+                .unwrap()
+                .unwrap();
+            let contents = std::fs::read_to_string(file.path()).unwrap();
+
+            // Each output includes only the event enabled by its runtime
+            // filter.
+            assert!(!console.contains("initially hidden"));
+            assert!(console.contains("console only"));
+            assert!(!console.contains("file only"));
+            assert!(!contents.contains("initially hidden"));
+            assert!(!contents.contains("console only"));
+            assert!(contents.contains("file only"));
+        }
+
+        #[test]
         fn file_logging_uses_rust_log_filter_over_configured_filter() {
             const LOG_DIR: &str = "ESPR_TRACING_TEST_DIR";
 
@@ -281,6 +402,11 @@ mod tests {
                     }),
                 };
                 let guard = initialize(&config).unwrap();
+                // A runtime filter cannot enable an unconfigured output.
+                assert!(matches!(
+                    guard.filters().set_console("debug"),
+                    Err(crate::Error::InvalidState(_))
+                ));
                 let span = tracing::info_span!("request");
 
                 // Initialization installs tracing with a valid span context.
