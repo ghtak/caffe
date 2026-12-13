@@ -3,7 +3,8 @@ use std::sync::Arc;
 use axum::http::StatusCode;
 use axum::routing::get;
 use espr::validate::Validate;
-use tower_http::trace::TraceLayer;
+use tower_http::trace::{DefaultOnFailure, DefaultOnRequest, DefaultOnResponse, TraceLayer};
+use tracing::Level;
 
 use crate::app::Container;
 use crate::error::ResultExt as _;
@@ -29,8 +30,18 @@ pub fn router(container: Arc<Container>) -> crate::Result<axum::Router> {
         }
         None => router,
     };
-    let router =
-        router.layer(TraceLayer::new_for_http().make_span_with(espr::http::make_request_span));
+    let router = router.layer(
+        TraceLayer::new_for_http()
+            .make_span_with(espr::http::make_request_span)
+            // 2. 요청 수신 및 응답 완료 로그
+            .on_request(DefaultOnRequest::new().level(Level::DEBUG))
+            .on_response(DefaultOnResponse::new().level(Level::DEBUG))
+            // 3. 5xx 에러나 연결 실패 로그
+            .on_failure(DefaultOnFailure::new().level(Level::ERROR))
+            // 4. REST API에서 불필요한 스트리밍 관련 훅 비활성화
+            .on_body_chunk(())
+            .on_eos(()),
+    );
 
     Ok(router.with_state(container))
 }
