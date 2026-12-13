@@ -113,26 +113,23 @@ conbira-cli-dek-generate id *options:
 # 예: just conbira-cli-config-apply --key http --key auth --dek-id config-2026-11
 [group: 'conbira']
 [working-directory: 'conbira']
-[positional-arguments]
 conbira-cli-config-apply *options:
-    @cargo run -p conbira --bin conbira-cli -- config apply "$@"
+    @cargo run -p conbira --bin conbira-cli -- config apply {{options}}
 
 # 현재 config-cli.toml과 환경변수의 전체 앱 설정을 DB에 갱신 (TLS는 설정된 경우 포함)
 # 예: just conbira-cli-config-apply-all config-2026-11
 [group: 'conbira']
 [working-directory: 'conbira']
-[positional-arguments]
 conbira-cli-config-apply-all dek_id:
-    @cargo run -p conbira --bin conbira-cli -- config apply --all --dek-id "$1"
+    @cargo run -p conbira --bin conbira-cli -- config apply --all --dek-id {{quote(dek_id)}}
 
 # DB 설정 조회 (민감 설정은 --show-secret 필요)
 # 예: just conbira-cli-config-show http
 # 예: just conbira-cli-config-show tls --show-secret
 [group: 'conbira']
 [working-directory: 'conbira']
-[positional-arguments]
 conbira-cli-config-show key *options:
-    @key="$1"; shift; cargo run -p conbira --bin conbira-cli -- config show --key "$key" "$@"
+    @cargo run -p conbira --bin conbira-cli -- config show --key {{quote(key)}} {{options}}
 
 # 프런트엔드 의존성 설치
 [group: 'conbira-ui']
