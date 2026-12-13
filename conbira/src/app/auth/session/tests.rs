@@ -61,7 +61,8 @@ mod contract {
     }
 
     async fn fixture(config: &crate::config::Config) -> anyhow::Result<(Arc<Container>, i64)> {
-        let container = Arc::new(Container::new(config).await?);
+        let container =
+            Arc::new(Container::new(config, espr::tracing::FilterHandle::disabled()).await?);
         let user = container
             .auth
             .create_local_user
@@ -398,8 +399,15 @@ mod contract {
         TestContext::run(1, |context| async move {
             let mut config = context.config.clone();
             config.auth.session = None;
-            let jwt_only = Arc::new(Container::new(&config).await?);
-            let session_only = Arc::new(Container::new(&session_only(&context, 60)).await?);
+            let jwt_only =
+                Arc::new(Container::new(&config, espr::tracing::FilterHandle::disabled()).await?);
+            let session_only = Arc::new(
+                Container::new(
+                    &session_only(&context, 60),
+                    espr::tracing::FilterHandle::disabled(),
+                )
+                .await?,
+            );
             // 설정이 빠진 인증 방식은 서비스와 로그인 경로를 모두 제외한다.
             assert!(jwt_only.auth.session.is_none() && jwt_only.auth.jwt.is_some());
             assert!(session_only.auth.jwt.is_none() && session_only.auth.session.is_some());
@@ -424,7 +432,8 @@ mod contract {
             let (session_only, user_id) = fixture(&session_only(&context, 60)).await?;
             let mut config = context.config.clone();
             config.auth.session = None;
-            let jwt_only = Arc::new(Container::new(&config).await?);
+            let jwt_only =
+                Arc::new(Container::new(&config, espr::tracing::FilterHandle::disabled()).await?);
             let token = jwt_only.test_jwt().issue(user_id).await?.access_token;
             let data = login(&http::router(session_only.clone())?).await?;
             let id = data["session_id"].as_str().unwrap();

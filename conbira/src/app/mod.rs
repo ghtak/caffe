@@ -8,6 +8,7 @@ pub mod http;
 #[allow(dead_code)]
 pub mod rbac;
 mod sample;
+pub mod tracing;
 mod utils;
 
 pub use container::*;

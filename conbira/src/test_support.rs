@@ -64,7 +64,9 @@ impl TestContext {
         ))
     }
     pub async fn container(&self) -> anyhow::Result<Container> {
-        Container::new(&self.config).await.map_err(Into::into)
+        Container::new(&self.config, espr::tracing::FilterHandle::disabled())
+            .await
+            .map_err(Into::into)
     }
 
     async fn new(max_connections: u32) -> anyhow::Result<Self> {

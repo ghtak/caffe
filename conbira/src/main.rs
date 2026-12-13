@@ -13,7 +13,7 @@ async fn main() -> conbira::Result<()> {
     let guard = espr::tracing::initialize(&config.trace)
         .map_err_internal("Failed to initialize tracing", conbira::here!())?;
 
-    let container = Arc::new(app::Container::new(&config).await?);
+    let container = Arc::new(app::Container::new(&config, guard.filters()).await?);
 
     let router = app::http::router(container.clone())?;
 

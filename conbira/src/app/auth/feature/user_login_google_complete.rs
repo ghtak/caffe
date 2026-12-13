@@ -202,7 +202,9 @@ mod tests {
                 let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
                 let token_url = format!("http://{}/token", listener.local_addr()?);
                 let mock = Router::new().route("/token", axum::routing::post(exchange_token));
-                let mut container = crate::app::Container::new(config).await?;
+                let mut container =
+                    crate::app::Container::new(config, espr::tracing::FilterHandle::disabled())
+                        .await?;
                 container.google_oidc_service =
                     Some(Arc::new(test_service_with_key(&token_url, keys)));
                 container.auth.user_login_google =

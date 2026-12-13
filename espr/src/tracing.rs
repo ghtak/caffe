@@ -110,6 +110,16 @@ pub struct FilterHandle {
 }
 
 impl FilterHandle {
+    /// Returns a handle that is connected to no log layer.
+    ///
+    /// Filter changes always fail with [`crate::Error::InvalidState`].
+    pub fn disabled() -> Self {
+        Self {
+            console: None,
+            file: None,
+        }
+    }
+
     /// Replaces the console filter, overriding the initial RUST_LOG setting.
     pub fn set_console(&self, filter: &str) -> crate::Result<()> {
         let handle = self

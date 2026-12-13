@@ -9,6 +9,7 @@ use crate::error::ResultExt;
 
 pub struct Container {
     pub config: Config,
+    pub tracing_filters: espr::tracing::FilterHandle,
     pub auth: crate::app::auth::usecase::AuthUseCases,
     pub sample: crate::app::sample::usecase::SampleUseCases,
     pub rbac: crate::app::rbac::usecase::RbacUseCases,
@@ -24,7 +25,10 @@ pub struct Container {
 }
 
 impl Container {
-    pub async fn new(config: &Config) -> crate::Result<Self> {
+    pub async fn new(
+        config: &Config,
+        tracing_filters: espr::tracing::FilterHandle,
+    ) -> crate::Result<Self> {
         config.auth.validate()?;
         let db = Arc::new(
             db::Database::new(&config.database)
@@ -93,6 +97,7 @@ impl Container {
             auth,
             sample,
             config: config.clone(),
+            tracing_filters,
             file_asset,
             file_asset_service,
             db,
