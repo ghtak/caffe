@@ -3,7 +3,7 @@ import { expect, test } from '@playwright/test'
 test('비로그인 커뮤니티에서 게시판 이동과 새로고침을 지원한다', async ({ page }) => {
   const errors: string[] = []
   page.on('pageerror', (error) => errors.push(error.message))
-  await page.route('**/api/auth/web/refresh', (route) => route.fulfill({ status: 401 }))
+  await page.route('**/api/auth/jwt/web/refresh', (route) => route.fulfill({ status: 401 }))
   await page.route('**/api/board/posts?**', (route) => {
     const board = new URL(route.request().url()).searchParams.get('board_slug')
     return route.fulfill({
@@ -43,7 +43,7 @@ test('비로그인 커뮤니티에서 게시판 이동과 새로고침을 지원
 })
 
 test('게시글 상세 주소를 새로고침하고 목록으로 돌아간다', async ({ page }) => {
-  await page.route('**/api/auth/web/refresh', (route) => route.fulfill({ status: 401 }))
+  await page.route('**/api/auth/jwt/web/refresh', (route) => route.fulfill({ status: 401 }))
   await page.route('**/api/board/posts/1', (route) =>
     route.fulfill({
       json: {

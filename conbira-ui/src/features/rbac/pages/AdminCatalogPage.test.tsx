@@ -6,7 +6,7 @@ import { server } from '../../../../test/msw/server'
 import { renderWithProviders } from '../../../../test/renderWithProviders'
 
 function session(permissions: string[]) {
-  return http.get('*/api/auth/me', () =>
+  return http.get('*/api/auth/jwt/me', () =>
     HttpResponse.json({
       data: { exp: Math.floor(Date.now() / 1000) + 900, user: { permissions } },
     }),

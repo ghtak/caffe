@@ -12,7 +12,7 @@ test('사용자 상세 링크·새로고침·뒤로가기를 지원한다', asyn
     updated_at: '2026-02-01T00:00:00Z',
   }
   await page.addInitScript(() => sessionStorage.setItem('conbira.access-token', 'test-token'))
-  await page.route('**/api/auth/web/refresh', (route) =>
+  await page.route('**/api/auth/jwt/web/refresh', (route) =>
     route.fulfill({
       json: {
         code: 'OK',
@@ -24,7 +24,7 @@ test('사용자 상세 링크·새로고침·뒤로가기를 지원한다', asyn
       },
     }),
   )
-  await page.route('**/api/auth/me', (route) =>
+  await page.route('**/api/auth/jwt/me', (route) =>
     route.fulfill({
       json: {
         code: 'OK',

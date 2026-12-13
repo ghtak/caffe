@@ -14,7 +14,7 @@ describe('contract', () => {
     let assignedUser = false
     const member = { id: 3, nickname: '홍길동', emails: ['hong@example.com'] }
     server.use(
-      http.get('*/api/auth/me', () =>
+      http.get('*/api/auth/jwt/me', () =>
         HttpResponse.json({
           code: 'OK',
           data: {
@@ -80,7 +80,7 @@ describe('contract', () => {
       { id: 4, code: 'c', name: '라 권한', description: '' },
     ]
     server.use(
-      http.get('*/api/auth/me', () =>
+      http.get('*/api/auth/jwt/me', () =>
         HttpResponse.json({
           code: 'OK',
           data: {

@@ -13,7 +13,7 @@ const detail = {
   created_at: '2026-01-01T00:00:00Z',
   updated_at: '2026-02-01T00:00:00Z',
 }
-const session = http.get('*/api/auth/me', () =>
+const session = http.get('*/api/auth/jwt/me', () =>
   HttpResponse.json({
     code: 'OK',
     data: { exp: Math.floor(Date.now() / 1000) + 900, user: { permissions: ['auth.user.read'] } },
@@ -98,7 +98,7 @@ describe('edge', () => {
 })
 
 function admin(permissions = ['auth.user.read', 'auth.user.manage']) {
-  return http.get('*/api/auth/me', () =>
+  return http.get('*/api/auth/jwt/me', () =>
     HttpResponse.json({
       code: 'OK',
       data: {

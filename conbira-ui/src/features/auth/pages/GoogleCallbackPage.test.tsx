@@ -13,14 +13,14 @@ describe('contract', () => {
     let submitted: unknown
     let requests = 0
     server.use(
-      http.post('*/api/auth/web/login/google/complete', async ({ request }) => {
+      http.post('*/api/auth/jwt/web/login/google/complete', async ({ request }) => {
         requests++
         submitted = await request.json()
         return HttpResponse.json({
           data: { access_token: 'google-token' },
         })
       }),
-      http.get('*/api/auth/me', () =>
+      http.get('*/api/auth/jwt/me', () =>
         HttpResponse.json({
           data: { exp: Math.floor(Date.now() / 1000) + 900, user: { permissions: [] } },
         }),
@@ -46,7 +46,7 @@ describe('edge', () => {
     )
     let requests = 0
     server.use(
-      http.post('*/api/auth/web/login/google/complete', () => {
+      http.post('*/api/auth/jwt/web/login/google/complete', () => {
         requests++
         return HttpResponse.json({})
       }),

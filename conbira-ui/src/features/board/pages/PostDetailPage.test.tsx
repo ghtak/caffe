@@ -19,7 +19,7 @@ describe('contract', () => {
   it('작성자가 제목과 본문을 수정하면 상세 화면에 반영한다', async () => {
     let payload: unknown
     server.use(
-      http.get('*/api/auth/me', () =>
+      http.get('*/api/auth/jwt/me', () =>
         HttpResponse.json({
           data: { exp: Math.floor(Date.now() / 1000) + 900, user: { id: 1, permissions: [] } },
         }),
@@ -71,7 +71,7 @@ describe('contract', () => {
   })
   it('다른 사용자의 게시글에는 수정 버튼을 표시하지 않는다', async () => {
     server.use(
-      http.get('*/api/auth/me', () =>
+      http.get('*/api/auth/jwt/me', () =>
         HttpResponse.json({
           data: { exp: Math.floor(Date.now() / 1000) + 900, user: { id: 2, permissions: [] } },
         }),

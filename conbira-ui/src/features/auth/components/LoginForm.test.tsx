@@ -11,14 +11,14 @@ describe('contract', () => {
     const credentials = { email: 'member@example.test', password: 'example-password' }
     let submitted: unknown
     server.use(
-      http.post('*/api/auth/web/login/local', async ({ request }) => {
+      http.post('*/api/auth/jwt/web/login/local', async ({ request }) => {
         submitted = await request.json()
         return HttpResponse.json({
           code: 'OK',
           data: { access_token: 'member-token' },
         })
       }),
-      http.get('*/api/auth/me', ({ request }) => {
+      http.get('*/api/auth/jwt/me', ({ request }) => {
         if (request.headers.get('Authorization') !== 'Bearer member-token') {
           return HttpResponse.json({ code: 'UNAUTHORIZED' }, { status: 401 })
         }
@@ -62,7 +62,7 @@ describe('edge', () => {
   it('인증이 거부되면 로그인 화면에 오류와 재시도 가능한 제출 버튼을 표시한다', async () => {
     const user = userEvent.setup()
     server.use(
-      http.post('*/api/auth/web/login/local', () =>
+      http.post('*/api/auth/jwt/web/login/local', () =>
         HttpResponse.json({ code: 'UNAUTHORIZED' }, { status: 401 }),
       ),
     )
@@ -99,13 +99,13 @@ describe('regression', () => {
       }
 
       server.use(
-        http.post('*/api/auth/web/login/local', async ({ request }) => {
+        http.post('*/api/auth/jwt/web/login/local', async ({ request }) => {
           if (stage === '로그인 응답') await delayResponse(request)
           return HttpResponse.json({
             data: { access_token: token },
           })
         }),
-        http.get('*/api/auth/me', async ({ request }) => {
+        http.get('*/api/auth/jwt/me', async ({ request }) => {
           if (stage === '세션 확인 응답') await delayResponse(request)
           return HttpResponse.json({
             data: { exp: Math.floor(Date.now() / 1000) + 900, user: { permissions: [] } },

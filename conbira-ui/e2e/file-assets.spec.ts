@@ -21,14 +21,14 @@ test('파일 에셋을 presigned URL로 업로드하고 다운로드한다', asy
     const url = new URL(request.url())
     if (!url.pathname.startsWith('/api/')) return route.continue()
     const claims = { permissions: ['file_asset.list.read', 'file_asset.manage'] }
-    if (url.pathname === '/api/auth/web/refresh') {
+    if (url.pathname === '/api/auth/jwt/web/refresh') {
       await route.fulfill({
         json: {
           code: 'OK',
           data: { access_token: 'token', expires_at: Math.floor(Date.now() / 1000) + 900, claims },
         },
       })
-    } else if (url.pathname === '/api/auth/me') {
+    } else if (url.pathname === '/api/auth/jwt/me') {
       await route.fulfill({
         json: { data: { user: claims, exp: Math.floor(Date.now() / 1000) + 900 } },
       })

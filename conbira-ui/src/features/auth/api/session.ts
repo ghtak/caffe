@@ -21,7 +21,7 @@ export async function startGoogleLogin(signal: AbortSignal) {
 
 export async function login(credentials: Credentials, signal: AbortSignal) {
   const body = await apiClient
-    .post('/api/auth/web/login/local', { json: credentials, signal, headers: WEB_REQUEST_HEADERS })
+    .post('/api/auth/jwt/web/login/local', { json: credentials, signal, headers: WEB_REQUEST_HEADERS })
     .json()
   return resolveLogin(body, signal)
 }
@@ -31,7 +31,7 @@ export async function completeGoogleLogin(
   signal: AbortSignal,
 ) {
   const body = await apiClient
-    .post('/api/auth/web/login/google/complete', {
+    .post('/api/auth/jwt/web/login/google/complete', {
       json: input,
       signal,
       headers: WEB_REQUEST_HEADERS,
@@ -49,18 +49,18 @@ async function resolveLogin(body: unknown, signal: AbortSignal) {
 
 export async function refreshSession(signal: AbortSignal) {
   const body = await apiClient
-    .post('/api/auth/web/refresh', { signal, retry: 0, headers: WEB_REQUEST_HEADERS })
+    .post('/api/auth/jwt/web/refresh', { signal, retry: 0, headers: WEB_REQUEST_HEADERS })
     .json()
   return refreshResponse.parse(body).data
 }
 
 export async function logoutSession() {
-  await apiClient.post('/api/auth/web/logout', { retry: 0, headers: WEB_REQUEST_HEADERS })
+  await apiClient.post('/api/auth/jwt/web/logout', { retry: 0, headers: WEB_REQUEST_HEADERS })
 }
 
 async function fetchSession(token: string, signal: AbortSignal) {
   const body = await apiClient
-    .get('/api/auth/me', {
+    .get('/api/auth/jwt/me', {
       headers: { Authorization: `Bearer ${token}` },
       signal,
     })

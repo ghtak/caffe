@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test'
 
 test.beforeEach(async ({ page }) => {
-  await page.route('**/api/auth/web/refresh', (route) => route.fulfill({ status: 401 }))
+  await page.route('**/api/auth/jwt/web/refresh', (route) => route.fulfill({ status: 401 }))
 })
 
 test.describe('regression', () => {
@@ -52,12 +52,12 @@ test.describe('contract', () => {
       })
     })
     await page.route('**/fake-google', (route) => route.fulfill({ status: 200, body: 'Google' }))
-    await page.route('**/api/auth/web/login/google/complete', async (route) => {
+    await page.route('**/api/auth/jwt/web/login/google/complete', async (route) => {
       await route.fulfill({
         json: { data: { access_token: 'google-token' } },
       })
     })
-    await page.route('**/api/auth/me', (route) =>
+    await page.route('**/api/auth/jwt/me', (route) =>
       route.fulfill({
         json: {
           data: { exp: Math.floor(Date.now() / 1000) + 900, user: { roles: ['user'] } },

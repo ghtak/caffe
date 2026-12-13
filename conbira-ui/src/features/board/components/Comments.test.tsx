@@ -35,7 +35,7 @@ describe('contract', () => {
       { ...root, id: 11, parent_id: 10, content: '답글 내용' },
     ]
     server.use(
-      http.get('*/api/auth/me', () =>
+      http.get('*/api/auth/jwt/me', () =>
         HttpResponse.json({
           data: { exp: Math.floor(Date.now() / 1000) + 900, user: { id: 1, permissions: [] } },
         }),
@@ -68,7 +68,7 @@ describe('contract', () => {
   it('본인 댓글만 수정하고 수정 표시와 작성일을 보여준다', async () => {
     let comments = [root, { ...root, id: 11, author_id: 1, content: '내 댓글' }]
     server.use(
-      http.get('*/api/auth/me', () =>
+      http.get('*/api/auth/jwt/me', () =>
         HttpResponse.json({
           data: { exp: Math.floor(Date.now() / 1000) + 900, user: { id: 1, permissions: [] } },
         }),
@@ -109,7 +109,7 @@ describe('contract', () => {
     const comments: Array<Omit<typeof root, 'parent_id'> & { parent_id: number | null }> = [root]
     const requests: unknown[] = []
     server.use(
-      http.get('*/api/auth/me', () =>
+      http.get('*/api/auth/jwt/me', () =>
         HttpResponse.json({
           data: { exp: Math.floor(Date.now() / 1000) + 900, user: { id: 1, permissions: [] } },
         }),

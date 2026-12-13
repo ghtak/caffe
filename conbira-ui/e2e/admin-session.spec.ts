@@ -30,7 +30,7 @@ test.describe('contract', () => {
     const password = 'example-password'
     const token = 'admin-access-token'
     server.use(
-      http.post('*/api/auth/web/login/local', () =>
+      http.post('*/api/auth/jwt/web/login/local', () =>
         HttpResponse.json(
           {
             code: 'OK',
@@ -39,13 +39,13 @@ test.describe('contract', () => {
           { headers: { 'Set-Cookie': `test-session=${token}; Path=/; HttpOnly; SameSite=Strict` } },
         ),
       ),
-      http.post('*/api/auth/web/logout', () =>
+      http.post('*/api/auth/jwt/web/logout', () =>
         HttpResponse.json(
           { code: 'OK' },
           { headers: { 'Set-Cookie': 'test-session=; Path=/; Max-Age=0' } },
         ),
       ),
-      http.get('*/api/auth/me', ({ request }) => {
+      http.get('*/api/auth/jwt/me', ({ request }) => {
         if (request.headers.get('authorization') !== `Bearer ${token}`) {
           return HttpResponse.json({ code: 'UNAUTHORIZED' }, { status: 401 })
         }
@@ -107,7 +107,7 @@ test.describe('regression', () => {
       })
     })
     server.use(
-      http.post('*/api/auth/web/login/local', () =>
+      http.post('*/api/auth/jwt/web/login/local', () =>
         HttpResponse.json(
           {
             data: { access_token: 'member-token' },
@@ -119,13 +119,13 @@ test.describe('regression', () => {
           },
         ),
       ),
-      http.post('*/api/auth/web/logout', () =>
+      http.post('*/api/auth/jwt/web/logout', () =>
         HttpResponse.json(
           { code: 'OK' },
           { headers: { 'Set-Cookie': 'test-session=; Path=/; Max-Age=0' } },
         ),
       ),
-      http.get('*/api/auth/me', () =>
+      http.get('*/api/auth/jwt/me', () =>
         HttpResponse.json({
           data: { exp: Math.floor(Date.now() / 1000) + 900, user: { roles: ['user'] } },
         }),
@@ -163,7 +163,7 @@ test.describe('regression', () => {
 test('역할 상세는 높이가 바뀌어도 상단 정렬을 유지하고 모달을 닫는다', async ({ page }) => {
   const role = { id: 1, code: 'operator', name: '운영자', description: '' }
   server.use(
-    http.post('*/api/auth/web/login/local', () =>
+    http.post('*/api/auth/jwt/web/login/local', () =>
       HttpResponse.json(
         {
           code: 'OK',
@@ -172,7 +172,7 @@ test('역할 상세는 높이가 바뀌어도 상단 정렬을 유지하고 모�
         { headers: { 'Set-Cookie': 'test-session=token; Path=/; HttpOnly; SameSite=Strict' } },
       ),
     ),
-    http.get('*/api/auth/me', () =>
+    http.get('*/api/auth/jwt/me', () =>
       HttpResponse.json({
         code: 'OK',
         data: {

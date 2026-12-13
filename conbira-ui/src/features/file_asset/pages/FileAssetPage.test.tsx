@@ -16,7 +16,7 @@ const item = {
   updated_at: '2026-01-01T00:00:00Z',
 }
 function session(permissions: string[]) {
-  return http.get('*/api/auth/me', () =>
+  return http.get('*/api/auth/jwt/me', () =>
     HttpResponse.json({
       data: { exp: Math.floor(Date.now() / 1000) + 900, user: { permissions } },
     }),
