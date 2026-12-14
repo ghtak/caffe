@@ -1,6 +1,6 @@
 # CodeGraph 설정
 
-이 저장소에서는 로컬 CodeGraph CLI와 `codegraph` 스킬로 Rust 코드의 호출 관계와 변경 영향 범위를 추적한다. MCP 서버 설정은 필요 없다.
+이 저장소에서는 로컬 CodeGraph CLI로 Rust 코드의 호출 관계와 변경 영향 범위를 추적한다. MCP 서버 설정은 필요 없다.
 
 ## CLI 설치
 
@@ -22,4 +22,4 @@ codegraph init .
 codegraph status
 ```
 
-Codex에서 `$codegraph`로 스킬을 호출할 수 있다. 검색어 선택과 명령 예제는 [스킬 문서](../../.agents/skills/codegraph/SKILL.md)를 참고한다.
+검색어 선택과 호출 관계 확인 방법은 [CodeGraph 사용 가이드](../tools/codegraph.md)를 참고한다.
